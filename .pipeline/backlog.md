@@ -93,10 +93,6 @@ Product / ops:
 - No realtime for `organization_repertoire` (not in the realtime publication; needs a migration). The cache
   refreshes on first watch, sign-in/resync and after the admin's own add/remove.
 - The repertoire scope (My library / organization) is not persisted across restarts.
-- Failed-write rollback in `Repertoire.addSong/updateSong/deleteSong` restores the whole list snapshot: a newer
-  change made meanwhile disappears from the UI until reload (DB stays correct). Roll back only the affected song.
-- Callers that ignore the returned `Failure?` still show success on a failed local write: import modal
-  (`song_import_modal.dart`), `repertoire_page.dart` add, `scanner_page.dart`, `score_editor_page.dart`.
 - A repertoire version that can never be pulled (made private) keeps "Available after the next sync" and each
   tap runs a futile sync.
 - Candidate search uses `id.in.(...)` with every version shared to the org (~200 shares approach URL limits;
@@ -283,3 +279,32 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - A director dragging the chart while paused sends nothing until the next move.
 - `device_preferences_test` "a late load never overwrites a choice made while loading" and `team_page_test` (roster)
   each failed once in a full run and passed alone: timing flakes.
+
+## From 027: silent failures and wrong saves
+- Saving a second scan clears an earlier failed scan's Retry (`save_linked_song.dart:125`), so that scan must be
+  photographed again. Close only the progress message, or keep failed scans until saved or dismissed.
+- The Retry message never times out: later messages queue behind it and it can cover the scan sheet's button. Use
+  `persist: false` with a long duration.
+- A scan saved late on the scanner page closes a scan dialog opened meanwhile (`scanner_page.dart:36`, older).
+- The notation notice overflows the editor by 2 px at 667x375 in Spanish (`score_editor_page.dart:243`).
+- A sync reload during an add leaves the saved song out of the list until the next reload (`repertoire_provider.dart:212`,
+  older); add it when no entry has its id.
+- The provider listener in `saveLinkedSong` is not pinned by a test.
+- Import window and rhythm toolbar overflow at 320 px (older; `measure_progress_bar.dart:54`).
+- **Owner question:** importing a JSON backup replaces the song with the same id without asking, even if the stored one
+  is newer. "Copy JSON" during a transposed preview also exports the shifted chords under the original id.
+- Song editor saves without `coverImagePath`; pass `_originalSong?.coverImagePath` before covers get a screen.
+- Scans keep only chords; their melody and lyrics are dropped (`Score.toSong()`).
+
+## Store notation for real (needs the owner)
+The `scores` table, repository and cloud sync exist, but only forks write to it. Before using it, solve:
+- **Owner question:** when chords change after notation was written, rebuild it, warn, or keep the notes of unchanged
+  sections? Until decided, never replace stored notes that no longer fit without asking (Transpose & save changes every
+  chord).
+- The first sync renames local song ids, and the list keeps the old id if that sync ends offline. `saveScore` then succeeds
+  for a song that no longer exists. Save in one transaction that requires the song row, and reload the list after renames.
+- An open editor can hold old notation while a sync pulls newer notes; saving would win everywhere. Watch the row and ask.
+- On a new device "no notation" may mean "not downloaded yet"; a first save must not beat the backend's score.
+- One song can end up with two score rows, and `getScoreBySongId` then throws. Pick one row.
+- Compare chord lengths too when deciding whether notes still fit, and decide what a transposed preview exports.
+- Then bring Save back, remove the notice, and use stored notation in Song detail, PDF and MIDI.

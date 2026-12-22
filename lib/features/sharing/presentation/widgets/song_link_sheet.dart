@@ -18,22 +18,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The songs that look like [song], from the cache and (signed in) online.
-Future<List<SongSuggestion>> findSongMatches(WidgetRef ref, Song song) async {
+///
+/// Takes the container, not a `ref`: the widget that asked may be gone before
+/// the lookup ends.
+Future<List<SongSuggestion>> findSongMatches(
+  ProviderContainer container,
+  Song song,
+) async {
   final query = song.title.trim();
   if (!isSearchableSongQuery(query)) return const [];
+  // Read everything before the first await.
+  final songs = container.read(repertoireProvider.future);
+  final sharing = container.read(currentAccountIdProvider) != null
+      ? container.read(songSharingRepositoryProvider)
+      : null;
   var known = const <Song>[];
   try {
-    known = await ref.read(repertoireProvider.future);
+    known = await songs;
   } catch (_) {
     // No readable repertoire: only the backend can suggest.
   }
   final cached = suggestionsFromCache(known, query);
   var remote = const <SongSuggestion>[];
-  if (ref.read(currentAccountIdProvider) != null) {
+  if (sharing != null) {
     try {
-      final result = await ref
-          .read(songSharingRepositoryProvider)
-          .searchSongs(query);
+      final result = await sharing.searchSongs(query);
       remote = result.getOrElse((_) => const []);
     } catch (_) {
       // Offline or not reachable: the cache is enough.
@@ -47,11 +56,16 @@ Future<List<SongSuggestion>> findSongMatches(WidgetRef ref, Song song) async {
 /// user dismissed the question: nothing should be saved.
 Future<Song?> linkSongBeforeSave(
   BuildContext context,
-  WidgetRef ref,
+  ProviderContainer container,
   Song song,
 ) async {
-  final matches = await findSongMatches(ref, song);
-  if (matches.isEmpty || !context.mounted) return song;
+  final matches = await findSongMatches(container, song);
+  // A sheet that was swiped away stays mounted while it animates out.
+  if (matches.isEmpty ||
+      !context.mounted ||
+      !(ModalRoute.of(context)?.isActive ?? true)) {
+    return song;
+  }
   final choice = await showModalBottomSheet<_LinkChoice>(
     context: context,
     isScrollControlled: true,

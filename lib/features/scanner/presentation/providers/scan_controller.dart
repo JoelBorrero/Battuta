@@ -219,6 +219,26 @@ class ScanController extends Notifier<ScanState> {
     }
   }
 
+  /// Stops offering [saved] once it is in the repertoire, without touching a
+  /// newer capture: a picture or result obtained while it was being saved.
+  void forgetSaved(Score saved) {
+    if (!identical(state.extractedScore, saved)) return;
+    final newerSnippet =
+        state.scanMode == ScanMode.pitchOnlySnippet &&
+        state.extractedPitchResult != null;
+    if (state.status == ScanStatus.success && !newerSnippet) {
+      reset();
+      return;
+    }
+    state = ScanState(
+      status: state.status,
+      scanMode: state.scanMode,
+      imageBytes: state.imageBytes,
+      extractedPitchResult: state.extractedPitchResult,
+      errorMessage: state.errorMessage,
+    );
+  }
+
   /// Resets scan state back to initial.
   void reset() {
     state = const ScanState();

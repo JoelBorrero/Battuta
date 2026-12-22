@@ -4,13 +4,18 @@ import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/score/domain/entities/pitch.dart';
+import 'package:battuta/features/score/domain/entities/rhythmic_value.dart';
 import 'package:battuta/features/score/presentation/pages/score_editor_page.dart';
 import 'package:battuta/features/score/presentation/widgets/rhythm_toolbar.dart';
 import 'package:battuta/features/score/presentation/widgets/score_playback_bar.dart';
 import 'package:battuta/features/score/presentation/widgets/staff_canvas.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../../support/save_harness.dart';
 
 void main() {
   late InMemorySongRepository repository;
@@ -63,7 +68,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Holy, Holy, Holy (Notation)'), findsOneWidget);
-        expect(find.text('Save'), findsOneWidget);
+        expect(find.text('Save'), findsNothing);
         expect(
           find.textContaining('Drag noteheads vertically to change pitch'),
           findsOneWidget,
@@ -115,22 +120,121 @@ void main() {
       expect(find.textContaining('not found'), findsOneWidget);
     });
 
-    testWidgets('tapping Save button saves updated notation to repository', (
-      tester,
-    ) async {
+    testWidgets('editing the notes never writes to the song', (tester) async {
       tester.view.physicalSize = const Size(1024, 2048);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
+      final rich = sampleSong.copyWith(
+        sections: const [
+          SongSection(
+            id: 'sec-chorus',
+            name: 'Chorus',
+            orderIndex: 0,
+            lyrics: 'Holy, holy, holy! Lord God Almighty!',
+            rehearsalNotes: 'Hold the last chord',
+            chords: [
+              ChordCell(root: 'D', beats: 2),
+              ChordCell(root: 'G', beats: 2, extensions: ['9']),
+              ChordCell(
+                root: 'A',
+                quality: ChordQuality.custom,
+                customLabel: 'A(open)',
+              ),
+            ],
+          ),
+        ],
+      );
+      final recording = RecordingSongs(initialSongs: [rich]);
 
-      await tester.pumpWidget(buildSubject(songId: 'score-song-1'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [songRepositoryProvider.overrideWithValue(recording)],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        const ScoreEditorPage(songId: 'score-song-1'),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Preview only'), findsOneWidget);
+      StaffCanvas canvas() =>
+          tester.widget<StaffCanvas>(find.byType(StaffCanvas));
+      final before = canvas().score;
+
+      // A duration, then a dragged note.
+      tester
+          .widget<RhythmToolbar>(find.byType(RhythmToolbar))
+          .controller
+          .assignDuration(RhythmicValue.eighth);
+      await tester.pumpAndSettle();
+      final event = before.sections.first.measures.first.events.first;
+      canvas().onNotePitchChanged!('sec-chorus', 1, 0, Pitch.middleC);
+      await tester.pumpAndSettle();
+      final after = canvas().score.sections.first.measures.first.events.first;
+      expect(after.pitch, Pitch.middleC);
+      expect(after.rhythmicValue, isNot(event.rhythmicValue));
+
+      expect(find.text('Save'), findsNothing);
+      await tester.pageBack();
       await tester.pumpAndSettle();
 
-      // Tap Save
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Notation changes saved to Song!'), findsOneWidget);
+      expect(find.byType(ScoreEditorPage), findsNothing);
+      expect(recording.saves, isEmpty);
+      expect((await recording.stored).single, rich);
     });
+
+    for (final (locale, notice) in [
+      ('en', "Preview only: changes to the notes aren't saved yet."),
+      (
+        'es',
+        'Solo vista previa: los cambios en las notas todavía no se guardan.',
+      ),
+    ]) {
+      testWidgets('shows the preview notice at 320 px ($locale)', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        // The rhythm toolbar overflows at this width already; only errors
+        // raised by the page itself count here.
+        final errors = <String>[];
+        final report = FlutterError.onError;
+        FlutterError.onError = (details) => errors.add(details.toString());
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [songRepositoryProvider.overrideWithValue(repository)],
+            child: MaterialApp(
+              locale: Locale(locale),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const ScoreEditorPage(songId: 'score-song-1'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        FlutterError.onError = report;
+
+        expect(find.text(notice), findsOneWidget);
+        expect(tester.getRect(find.text(notice)).right, lessThanOrEqualTo(320));
+        expect(
+          errors.where((e) => e.contains('score_editor_page.dart')),
+          isEmpty,
+        );
+      });
+    }
 
     testWidgets(
       'displays selected note details in header banner and passes cursor to StaffCanvas',

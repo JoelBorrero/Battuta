@@ -6,16 +6,18 @@
 /// 3. Paste plain text / ChordPro / JSON backup.
 library;
 
+import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/datasources/song_url_import_service.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
-import 'package:battuta/features/sharing/presentation/widgets/song_link_sheet.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +70,11 @@ class _SongImportModalState extends ConsumerState<SongImportModal> {
   final SongUrlImportService _urlService = SongUrlImportService();
   bool _isFetchingUrl = false;
   String? _urlError;
+
+  // ── Saving (URL and scan) ──
+  bool _isSaving = false;
+  String? _scanError;
+  VoidCallback? _retryScan;
   ScrapedSongResult? _urlParsedSong;
   Song? _urlConvertedSong;
 
@@ -168,18 +175,23 @@ Unending [D]love amazing [G]grace
   }
 
   Future<void> _saveUrlSongToRepertoire() async {
-    if (_urlConvertedSong == null) return;
+    final converted = _urlConvertedSong;
+    if (converted == null || _isSaving) return;
     final l10n = AppLocalizations.of(context);
-    final scaffoldMessenger = ScaffoldMessenger.of(context);
-    final linked = await linkSongBeforeSave(context, ref, _urlConvertedSong!);
-    if (linked == null || !mounted) return;
-    final song = linked;
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    setState(() {
+      _isSaving = true;
+      _urlError = null;
+    });
 
-    try {
-      await ref.read(repertoireProvider.notifier).addSong(song);
-      if (mounted) {
-        Navigator.of(context).pop();
-        scaffoldMessenger.showSnackBar(
+    final result = await saveLinkedSong(context, container, converted);
+    // A sheet that was swiped away stays mounted while it animates out.
+    final open = mounted && isRouteCurrent(context);
+    switch (result) {
+      case LinkedSaved(:final song):
+        if (open && mounted) Navigator.of(context).pop();
+        messenger.showSnackBar(
           SnackBar(
             backgroundColor: AppTheme.stageGreen,
             content: Text(
@@ -188,18 +200,29 @@ Unending [D]love amazing [G]grace
             ),
           ),
         );
-      }
-    } catch (e) {
-      if (mounted) {
-        scaffoldMessenger.showSnackBar(
-          SnackBar(
-            backgroundColor: AppTheme.stageRed,
-            content: Text('Failed to save song: $e'),
-          ),
-        );
-      }
+      case LinkedSaveFailed(:final failure):
+        final message = _failureMessage(l10n, failure);
+        if (open) {
+          // A snackbar would be hidden behind the sheet.
+          setState(() {
+            _isSaving = false;
+            _urlError = message;
+          });
+        } else {
+          messenger.showSnackBar(
+            SnackBar(
+              backgroundColor: AppTheme.stageRed,
+              content: Text(message),
+            ),
+          );
+        }
+      case LinkedSaveDismissed():
+        if (mounted) setState(() => _isSaving = false);
     }
   }
+
+  String _failureMessage(AppLocalizations? l10n, Failure failure) =>
+      l10n == null ? failure.message : backendErrorMessage(l10n, failure);
 
   void _openUrlSongInEditor() {
     if (_urlConvertedSong == null) return;
@@ -213,29 +236,23 @@ Unending [D]love amazing [G]grace
   // ═══════════════════════════════════════════════════════════════════════════
 
   void _launchGeminiScanner(BuildContext context, {required bool isCamera}) {
-    Navigator.of(context).pop();
+    // Captured now: the sheet may be gone when the scan is ready.
+    final sheet = context;
+    final container = ProviderScope.containerOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.maybeOf(context);
+    final l10n = AppLocalizations.of(context);
 
     ScanFlowModal.show(
       context,
-      onScoreExtracted: (Score score) async {
-        final linked = await linkSongBeforeSave(
-          context,
-          ref,
-          score.toSong(),
-        );
-        if (linked == null) return;
-        final song = linked;
-        await ref.read(repertoireProvider.notifier).addSong(song);
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppTheme.stageGreen,
-              content: Text('Scanned & added "${song.title}" to Repertoire!'),
-            ),
-          );
-          context.push('/repertoire/${song.id}');
-        }
-      },
+      onScoreExtracted: (Score score) => _saveScan(
+        sheet: sheet,
+        container: container,
+        messenger: messenger,
+        router: router,
+        l10n: l10n,
+        score: score,
+      ),
     );
 
     final controller = ref.read(scanControllerProvider.notifier);
@@ -243,6 +260,68 @@ Unending [D]love amazing [G]grace
       controller.captureFromCamera();
     } else {
       controller.pickFromGallery();
+    }
+  }
+
+  Future<void> _saveScan({
+    required BuildContext sheet,
+    required ProviderContainer container,
+    required ScaffoldMessengerState messenger,
+    required GoRouter? router,
+    required AppLocalizations? l10n,
+    required Score score,
+  }) async {
+    // Also removes a Retry left over from an earlier attempt.
+    messenger.clearSnackBars();
+    if (mounted) {
+      setState(() {
+        _isSaving = true;
+        _scanError = null;
+        _retryScan = null;
+      });
+    }
+    Future<void> retry() => _saveScan(
+      sheet: sheet,
+      container: container,
+      messenger: messenger,
+      router: router,
+      l10n: l10n,
+      score: score,
+    );
+
+    final result = await saveLinkedSong(
+      sheet,
+      container,
+      score.toSong(),
+      scan: score,
+    );
+    final open = sheet.mounted && isRouteCurrent(sheet);
+    switch (result) {
+      case LinkedSaved(:final song):
+        if (open && sheet.mounted) Navigator.of(sheet).pop();
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.stageGreen,
+            content: Text(
+              l10n?.addedToRepertoireSuccess(song.title) ??
+                  'Added "${song.title}" to Repertoire!',
+            ),
+          ),
+        );
+        if (open) router?.push('/repertoire/${song.id}');
+      case LinkedSaveFailed(:final failure):
+        final message = _failureMessage(l10n, failure);
+        if (open) {
+          setState(() {
+            _isSaving = false;
+            _scanError = message;
+            _retryScan = retry;
+          });
+        } else {
+          showSaveFailure(messenger, l10n, message, retry);
+        }
+      case LinkedSaveDismissed():
+        if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -301,35 +380,56 @@ Unending [D]love amazing [G]grace
   Future<void> _saveTextSongsToRepertoire() async {
     if (_parsedSongs.isEmpty || _isImportingText) return;
 
-    setState(() => _isImportingText = true);
+    setState(() {
+      _isImportingText = true;
+      _textErrorMessage = null;
+    });
+    final l10n = AppLocalizations.of(context);
     final scaffoldMessenger = ScaffoldMessenger.of(context);
-    final count = _parsedSongs.length;
+    final songs = _parsedSongs;
+    final count = songs.length;
+    final container = ProviderScope.containerOf(context);
+    // Keeps the auto-disposed notifier alive until every song is written.
+    final listener = container.listen(repertoireProvider, (_, _) {});
 
     try {
-      await ref.read(repertoireProvider.notifier).importSongs(_parsedSongs);
-      if (mounted) {
-        Navigator.of(context).pop();
-        scaffoldMessenger.showSnackBar(
-          SnackBar(
-            backgroundColor: AppTheme.stageGreen,
-            content: Text(
-              count == 1
-                  ? 'Successfully imported "${_parsedSongs.first.title}" to repertoire'
-                  : 'Successfully imported $count songs to repertoire',
+      final result = await container
+          .read(repertoireProvider.notifier)
+          .importSongs(songs);
+      final open = mounted && isRouteCurrent(context);
+      if (result.failure case final failure?) {
+        final reason = _failureMessage(l10n, failure);
+        final message =
+            l10n?.partialImportError(result.saved, count, reason) ??
+            'Saved ${result.saved} of $count songs. $reason';
+        if (open) {
+          setState(() {
+            _isImportingText = false;
+            _textErrorMessage = message;
+          });
+        } else {
+          scaffoldMessenger.showSnackBar(
+            SnackBar(
+              backgroundColor: AppTheme.stageRed,
+              content: Text(message),
             ),
-          ),
-        );
+          );
+        }
+        return;
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isImportingText = false);
-        scaffoldMessenger.showSnackBar(
-          SnackBar(
-            backgroundColor: AppTheme.stageRed,
-            content: Text('Failed to import: $e'),
+      if (open && mounted) Navigator.of(context).pop();
+      scaffoldMessenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.stageGreen,
+          content: Text(
+            count == 1
+                ? 'Successfully imported "${songs.first.title}" to repertoire'
+                : 'Successfully imported $count songs to repertoire',
           ),
-        );
-      }
+        ),
+      );
+    } finally {
+      listener.close();
     }
   }
 
@@ -551,7 +651,7 @@ Unending [D]love amazing [G]grace
         // Fetch Button
         FilledButton.icon(
           key: const ValueKey('fetch_url_btn'),
-          onPressed: _isFetchingUrl ? null : _fetchFromUrl,
+          onPressed: _isFetchingUrl || _isSaving ? null : _fetchFromUrl,
           style: FilledButton.styleFrom(
             backgroundColor: AppTheme.stageAmber,
             foregroundColor: AppTheme.obsidianText,
@@ -701,7 +801,7 @@ Unending [D]love amazing [G]grace
                         ),
                         icon: const Icon(Icons.edit_note, size: 18),
                         label: Text(l10n?.openInEditor ?? 'Edit First'),
-                        onPressed: _openUrlSongInEditor,
+                        onPressed: _isSaving ? null : _openUrlSongInEditor,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -718,11 +818,15 @@ Unending [D]love amazing [G]grace
                           l10n?.addToRepertoire ?? 'Save to Repertoire',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        onPressed: _saveUrlSongToRepertoire,
+                        onPressed: _isSaving ? null : _saveUrlSongToRepertoire,
                       ),
                     ),
                   ],
                 ),
+                if (_isSaving) ...[
+                  const SizedBox(height: 12),
+                  _buildSavingProgress(l10n),
+                ],
               ],
             ),
           ),
@@ -783,6 +887,29 @@ Unending [D]love amazing [G]grace
           ),
           const SizedBox(height: 28),
 
+          if (_isSaving) ...[
+            _buildSavingProgress(l10n),
+            const SizedBox(height: 12),
+          ],
+          if (_scanError != null) ...[
+            Text(
+              _scanError!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: AppTheme.stageRed),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey('retry_scan_save_btn'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(44, 44),
+              ),
+              icon: const Icon(Icons.refresh),
+              label: Text(l10n?.retry ?? 'Retry'),
+              onPressed: _retryScan,
+            ),
+            const SizedBox(height: 12),
+          ],
+
           FilledButton.icon(
             key: const ValueKey('gemini_scan_camera_btn'),
             style: FilledButton.styleFrom(
@@ -795,7 +922,9 @@ Unending [D]love amazing [G]grace
               l10n?.scanCameraAction ?? 'Capture with Camera',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
-            onPressed: () => _launchGeminiScanner(context, isCamera: true),
+            onPressed: _isSaving
+                ? null
+                : () => _launchGeminiScanner(context, isCamera: true),
           ),
           const SizedBox(height: 12),
 
@@ -811,7 +940,9 @@ Unending [D]love amazing [G]grace
               l10n?.scanGalleryAction ?? 'Select from Photo Library',
               style: const TextStyle(fontSize: 14),
             ),
-            onPressed: () => _launchGeminiScanner(context, isCamera: false),
+            onPressed: _isSaving
+                ? null
+                : () => _launchGeminiScanner(context, isCamera: false),
           ),
         ],
       ),
@@ -1059,6 +1190,21 @@ Unending [D]love amazing [G]grace
   // ═══════════════════════════════════════════════════════════════════════════
   // HELPER WIDGETS
   // ═══════════════════════════════════════════════════════════════════════════
+
+  Widget _buildSavingProgress(AppLocalizations? l10n) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      const SizedBox(
+        width: 18,
+        height: 18,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      const SizedBox(width: 12),
+      Flexible(
+        child: Text(l10n?.addingToRepertoire ?? 'Adding to your repertoire…'),
+      ),
+    ],
+  );
 
   Widget _buildProviderChip(String name, {required bool isActive, String? label}) {
     return Container(

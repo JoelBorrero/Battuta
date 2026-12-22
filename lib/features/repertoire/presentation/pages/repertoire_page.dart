@@ -15,19 +15,18 @@ import 'package:battuta/features/organizations/presentation/widgets/inbox_button
 import 'package:battuta/features/profile/presentation/widgets/profile_avatar_button.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
-import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/add_to_repertoire_sheet.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/org_repertoire_view.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/repertoire_scope_bar.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/setlist_date_stamp.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_card.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_import_modal.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
-import 'package:battuta/features/sharing/presentation/widgets/song_link_sheet.dart';
 import 'package:battuta/features/sync/presentation/widgets/cloud_sync_status_indicator.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -202,23 +201,36 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
   }
 
   void _openScannerDirect(BuildContext context) {
+    // Captured now: the page may be gone when the scan is ready.
+    final container = ProviderScope.containerOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.maybeOf(context);
+    final l10n = AppLocalizations.of(context);
+    final success = BattutaBrand.of(context).success;
+
     ScanFlowModal.show(
       context,
-      onScoreExtracted: (Score score) async {
-        final linked = await linkSongBeforeSave(context, ref, score.toSong());
-        if (linked == null) return;
-        final song = linked;
-        await ref.read(repertoireProvider.notifier).addSong(song);
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+      onScoreExtracted: (Score score) => saveScannedScore(
+        context,
+        container: container,
+        messenger: messenger,
+        l10n: l10n,
+        score: score,
+        onSaved: (song) {
+          messenger.showSnackBar(
             SnackBar(
-              backgroundColor: BattutaBrand.of(context).success,
-              content: Text('Added "${song.title}" to Repertoire!'),
+              backgroundColor: success,
+              content: Text(
+                l10n?.addedToRepertoireSuccess(song.title) ??
+                    'Added "${song.title}" to Repertoire!',
+              ),
             ),
           );
-          context.push('/repertoire/${song.id}');
-        }
-      },
+          if (isRouteCurrent(context)) {
+            router?.push('/repertoire/${song.id}');
+          }
+        },
+      ),
     );
   }
 

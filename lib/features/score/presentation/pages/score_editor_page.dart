@@ -4,6 +4,7 @@
 /// drag-and-snap pitch manipulation and [RhythmToolbar] for rhythm assignment.
 library;
 
+import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/score/domain/entities/pitch.dart';
@@ -35,7 +36,6 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
   ScorePreviewPlayer? _previewPlayer;
   ToneSynthesizer? _synthesizer;
   Score? _activeScore;
-  bool _isSaving = false;
 
   void _initScore(Score score) {
     if (_activeScore == null) {
@@ -148,43 +148,30 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
     });
   }
 
-  Future<void> _saveNotation() async {
-    final l10n = AppLocalizations.of(context);
-    final scoreToSave = _controller?.state.score ?? _activeScore;
-    if (scoreToSave == null) return;
-    setState(() => _isSaving = true);
-
-    try {
-      final updatedSong = scoreToSave.toSong();
-      await ref.read(repertoireProvider.notifier).updateSong(updatedSong);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n?.notationSavedSuccess ?? 'Notation changes saved to Song!',
+  /// Always visible: nothing done here is stored.
+  Widget _buildPreviewNotice(BuildContext context) {
+    final brand = BattutaBrand.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: brand.card,
+        border: Border(bottom: BorderSide(color: brand.border)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline, size: 18, color: brand.warning),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              AppLocalizations.of(context)?.notationPreviewNotice ??
+                  "Preview only: changes to the notes aren't saved yet.",
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
-        );
-        if (Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n?.failedToSaveScore(e.toString()) ?? 'Failed to save score: $e',
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
-    }
+        ],
+      ),
+    );
   }
 
   Widget _buildHintBanner(ThemeData theme) {
@@ -250,17 +237,11 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
         return Scaffold(
           appBar: AppBar(
             title: Text('${_activeScore?.title ?? song.title} (Notation)'),
-            actions: [
-              FilledButton.icon(
-                onPressed: _isSaving ? null : _saveNotation,
-                icon: const Icon(Icons.check),
-                label: Text(l10n?.save ?? 'Save'),
-              ),
-              const SizedBox(width: 8),
-            ],
           ),
           body: Column(
             children: [
+              _buildPreviewNotice(context),
+
               // Dynamic Selected Note / Instructions Banner
               _buildHintBanner(theme),
 

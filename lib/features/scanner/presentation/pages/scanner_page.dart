@@ -5,13 +5,12 @@
 library;
 
 import 'package:battuta/app/design_system/design_system.dart';
-import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
-import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
 import 'package:battuta/features/scanner/domain/entities/pitch_only_result.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
-import 'package:battuta/features/sharing/presentation/widgets/song_link_sheet.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,15 +26,29 @@ class ScannerPage extends ConsumerWidget {
     required bool fromCamera,
   }) {
     final l10n = AppLocalizations.of(context);
+    // Captured now: the page may be gone when the scan is ready.
+    final container = ProviderScope.containerOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.maybeOf(context);
+
+    void open(Song song) {
+      if (router == null) return;
+      while (router.canPop()) {
+        router.pop();
+      }
+      router.go('/repertoire/${song.id}');
+    }
+
     ScanFlowModal.show(
       context,
-      onScoreExtracted: (Score score) async {
-        final linked = await linkSongBeforeSave(context, ref, score.toSong());
-        if (linked == null) return;
-        final song = linked;
-        await ref.read(repertoireProvider.notifier).addSong(song);
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+      onScoreExtracted: (Score score) => saveScannedScore(
+        context,
+        container: container,
+        messenger: messenger,
+        l10n: l10n,
+        score: score,
+        onSaved: (song) {
+          messenger.showSnackBar(
             SnackBar(
               content: Text(
                 l10n?.addedToRepertoireSuccess(song.title) ??
@@ -44,23 +57,13 @@ class ScannerPage extends ConsumerWidget {
               behavior: SnackBarBehavior.floating,
               action: SnackBarAction(
                 label: l10n?.openInRepertoire ?? 'Open in Repertoire',
-                onPressed: () {
-                  if (context.mounted) {
-                    while (context.canPop()) {
-                      context.pop();
-                    }
-                    context.go('/repertoire/${song.id}');
-                  }
-                },
+                onPressed: () => open(song),
               ),
             ),
           );
-          while (context.canPop()) {
-            context.pop();
-          }
-          context.go('/repertoire/${song.id}');
-        }
-      },
+          if (isRouteCurrent(context)) open(song);
+        },
+      ),
       onSectionExtracted: (PitchOnlyResult result) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

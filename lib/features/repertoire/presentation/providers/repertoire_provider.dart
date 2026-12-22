@@ -109,46 +109,21 @@ class Repertoire extends _$Repertoire {
     return result.fold((failure) => throw failure, (songs) => songs);
   }
 
-  /// Adds a new [song] to the repertoire.
+  /// Adds a new [song] to the repertoire, or replaces the one with its id.
   ///
   /// Optimistically updates the local state and rolls back on failure,
   /// returning the failure (the list is never replaced by an error).
-  Future<Failure?> addSong(Song song) async {
-    final repository = ref.read(songRepositoryProvider);
-    final previousState = state;
-    Failure? error;
-
-    // Optimistic update
-    state = AsyncData([...?state.value, song]);
-
-    final result = await repository.saveSong(song);
-    result.fold(
-      (failure) {
-        // Keep the list on screen; the caller shows the failure.
-        if (ref.mounted) state = previousState;
-        error = failure;
-      },
-      (saved) {
-        if (ref.mounted) {
-          final current = state.value ?? [];
-          state = AsyncData([
-            for (final s in current)
-              if (s.id == song.id) saved else s,
-          ]);
-        }
-      },
-    );
-    return error;
-  }
+  Future<Failure?> addSong(Song song) => _write(song, isNew: true);
 
   /// Imports multiple [songs] into the database and refreshes state.
-  /// Returns the count of successfully saved songs.
-  Future<int> importSongs(List<Song> songs) async {
+  /// Returns the count of saved songs and why the first other one failed.
+  Future<({int saved, Failure? failure})> importSongs(List<Song> songs) async {
     final repository = ref.read(songRepositoryProvider);
     final savedSongs = <Song>[];
+    Failure? firstFailure;
     for (final song in songs) {
       final res = await repository.saveSong(song);
-      res.fold((_) {}, (saved) => savedSongs.add(saved));
+      res.fold((failure) => firstFailure ??= failure, savedSongs.add);
     }
     if (ref.mounted) {
       if (state.hasValue) {
@@ -162,67 +137,111 @@ class Repertoire extends _$Repertoire {
         ref.invalidateSelf();
       }
     }
-    return savedSongs.length;
+    return (saved: savedSongs.length, failure: firstFailure);
   }
 
   /// Updates an existing [song] in the repertoire.
   ///
   /// Replaces the song with a matching [Song.id] in the local state.
-  Future<Failure?> updateSong(Song song) async {
-    final repository = ref.read(songRepositoryProvider);
-    final previousState = state;
-    Failure? error;
-
-    // Optimistic update
-    state = AsyncData([
-      for (final s in state.value ?? [])
-        if (s.id == song.id) song else s,
-    ]);
-
-    final result = await repository.saveSong(song);
-    result.fold(
-      (failure) {
-        // Keep the list on screen; the caller shows the failure.
-        if (ref.mounted) state = previousState;
-        error = failure;
-      },
-      (saved) {
-        if (ref.mounted) {
-          state = AsyncData([
-            for (final s in state.value ?? [])
-              if (s.id == song.id) saved else s,
-          ]);
-        }
-      },
-    );
-    return error;
-  }
+  Future<Failure?> updateSong(Song song) => _write(song, isNew: false);
 
   /// Removes the song with the given [songId] from the repertoire.
+  ///
+  /// A failure restores only that song. One that turns out to be gone already
+  /// is not a failure.
   Future<Failure?> deleteSong(String songId) async {
     final repository = ref.read(songRepositoryProvider);
-    final previousState = state;
-    Failure? error;
+    final songs = state.value;
+    final index = songs?.indexWhere((s) => s.id == songId) ?? -1;
+    final previous = index < 0 ? null : songs![index];
 
     // Optimistic removal
-    state = AsyncData([
-      for (final s in state.value ?? [])
-        if (s.id != songId) s,
-    ]);
+    if (songs != null) state = AsyncData(_without(songs, songId));
 
-    final result = await repository.deleteSong(songId);
-    result.fold(
-      (failure) {
-        // Keep the list on screen; the caller shows the failure.
-        if (ref.mounted) state = previousState;
-        error = failure;
-      },
-      (_) {
-        /* already removed optimistically */
-      },
-    );
+    final error = (await repository.deleteSong(songId)).getLeft().toNullable();
+    if (error == null) {
+      // The list was not loaded: there was nothing to remove it from.
+      if (ref.mounted && songs == null) ref.invalidateSelf();
+      return null;
+    }
+
+    final stored = await repository.getSongById(songId);
+    final gone =
+        stored.getLeft().toNullable()?.errorCode ==
+        BackendErrorCode.versionNotFound;
+    final result = gone ? null : error;
+    if (!ref.mounted) return result;
+    if (songs == null) {
+      ref.invalidateSelf();
+    } else if (!gone && previous != null) {
+      final restored = stored.getOrElse((_) => previous);
+      _patch(
+        (list) => list.any((s) => s.id == songId)
+            ? list
+            : ([...list]..insert(index.clamp(0, list.length), restored)),
+      );
+    }
+    return result;
+  }
+
+  /// Saves [song], touching only its own entry in the list: other writes may
+  /// be under way, and a failed one must not undo them.
+  Future<Failure?> _write(Song song, {required bool isNew}) async {
+    final repository = ref.read(songRepositoryProvider);
+    // `null`: the list is not loaded, so it is reloaded instead of patched.
+    final songs = state.value;
+    final previous = songs?.where((s) => s.id == song.id).firstOrNull;
+
+    // Optimistic update
+    if (songs != null) {
+      state = AsyncData(
+        previous == null && isNew ? [...songs, song] : _replaced(songs, song),
+      );
+    }
+
+    Song? saved;
+    Failure? error;
+    (await repository.saveSong(song))
+        .fold((failure) => error = failure, (value) => saved = value);
+    if (!ref.mounted) return error;
+    if (songs == null) {
+      ref.invalidateSelf();
+      return error;
+    }
+    if (saved case final value?) {
+      _patch((list) => _replaced(list, value));
+      return null;
+    }
+
+    // Show what is really stored.
+    final stored = await repository.getSongById(song.id);
+    if (!ref.mounted) return error;
+    stored.fold((failure) {
+      if (failure.errorCode == BackendErrorCode.versionNotFound) {
+        _patch((list) => _without(list, song.id));
+      } else if (previous != null) {
+        _patch((list) => _replaced(list, previous));
+      } else if (isNew) {
+        _patch((list) => _without(list, song.id));
+      }
+    }, (value) => _patch((list) => _replaced(list, value)));
     return error;
   }
+
+  void _patch(List<Song> Function(List<Song>) change) {
+    final songs = state.value;
+    if (songs != null) state = AsyncData(change(songs));
+  }
+
+  static List<Song> _replaced(List<Song> songs, Song song) => [
+    for (final s in songs)
+      if (s.id == song.id) song else s,
+  ];
+
+  static List<Song> _without(List<Song> songs, String id) => [
+    for (final s in songs)
+      if (s.id != id) s,
+  ];
 
   /// Filters the repertoire by [query], matching title, artist, or tags.
   ///

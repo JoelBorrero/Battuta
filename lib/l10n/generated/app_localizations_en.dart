@@ -798,11 +798,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scoreEditor => 'Score Editor';
 
   @override
-  String get notationSavedSuccess => 'Notation changes saved to Song!';
+  String get notationPreviewNotice =>
+      'Preview only: changes to the notes aren\'t saved yet.';
 
   @override
-  String failedToSaveScore(String error) {
-    return 'Failed to save score: $error';
+  String get addingToRepertoire => 'Adding to your repertoire…';
+
+  @override
+  String partialImportError(int saved, int total, String reason) {
+    return 'Saved $saved of $total songs. $reason';
   }
 
   @override

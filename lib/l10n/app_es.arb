@@ -253,8 +253,9 @@
   "omrLogsCopied": "Registros OMR copiados al portapapeles.",
 
   "scoreEditor": "Editor de Notación",
-  "notationSavedSuccess": "¡Cambios de notación guardados en la Canción!",
-  "failedToSaveScore": "Error al guardar partitura: {error}",
+  "notationPreviewNotice": "Solo vista previa: los cambios en las notas todavía no se guardan.",
+  "addingToRepertoire": "Añadiendo a tu repertorio…",
+  "partialImportError": "Se guardaron {saved} de {total} canciones. {reason}",
   "playbackTempo": "Tempo de Reproducción",
   "setTempo": "Establecer Tempo",
   "scoreAudioPreview": "Vista Previa de Audio",

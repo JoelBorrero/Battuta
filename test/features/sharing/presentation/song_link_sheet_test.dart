@@ -36,7 +36,11 @@ void main() {
         body: Consumer(
           builder: (context, ref, _) => TextButton(
             onPressed: () async {
-              result = await linkSongBeforeSave(context, ref, song);
+              result = await linkSongBeforeSave(
+                context,
+                ProviderScope.containerOf(context),
+                song,
+              );
               answered = true;
             },
             child: const Text('save'),

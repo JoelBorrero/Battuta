@@ -149,6 +149,10 @@ extension SongScoreMapper on Song {
 /// Extension adding reverse [toSong] mapping capability to [Score].
 extension ScoreSongMapper on Score {
   /// Converts a [Score] into a Repertoire [Song] entity.
+  ///
+  /// For new songs only: it keeps chords and song details and drops lyrics,
+  /// rehearsal notes, chord lengths, extensions, custom labels and every note.
+  /// Never save the result over a stored song.
   Song toSong() {
     final noteMeta = metadata['notes'];
     final tagsMeta = metadata['tags'];

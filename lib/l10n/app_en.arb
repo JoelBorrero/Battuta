@@ -1126,18 +1126,21 @@
   "@scoreEditor": {
     "description": "Title for score and notation editor"
   },
-  "notationSavedSuccess": "Notation changes saved to Song!",
-  "@notationSavedSuccess": {
-    "description": "Snackbar confirming notation changes saved"
+  "notationPreviewNotice": "Preview only: changes to the notes aren''t saved yet.",
+  "@notationPreviewNotice": {
+    "description": "Always visible notice in the notation editor"
   },
-  "failedToSaveScore": "Failed to save score: {error}",
-  "@failedToSaveScore": {
-    "description": "Snackbar error when saving score",
+  "addingToRepertoire": "Adding to your repertoire…",
+  "@addingToRepertoire": {
+    "description": "Shown while an imported or scanned song is being saved"
+  },
+  "partialImportError": "Saved {saved} of {total} songs. {reason}",
+  "@partialImportError": {
+    "description": "Some songs of a text import could not be saved",
     "placeholders": {
-      "error": {
-        "type": "String",
-        "example": "Format error"
-      }
+      "saved": {"type": "int"},
+      "total": {"type": "int"},
+      "reason": {"type": "String"}
     }
   },
   "playbackTempo": "Playback Tempo",

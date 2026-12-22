@@ -801,12 +801,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get scoreEditor => 'Editor de Notación';
 
   @override
-  String get notationSavedSuccess =>
-      '¡Cambios de notación guardados en la Canción!';
+  String get notationPreviewNotice =>
+      'Solo vista previa: los cambios en las notas todavía no se guardan.';
 
   @override
-  String failedToSaveScore(String error) {
-    return 'Error al guardar partitura: $error';
+  String get addingToRepertoire => 'Añadiendo a tu repertorio…';
+
+  @override
+  String partialImportError(int saved, int total, String reason) {
+    return 'Se guardaron $saved de $total canciones. $reason';
   }
 
   @override

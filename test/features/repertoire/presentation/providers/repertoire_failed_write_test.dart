@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
@@ -19,6 +21,46 @@ class _RefusingSongs extends InMemorySongRepository {
       Left(BackendErrorCode.notOwner.failure());
 }
 
+/// Writes that finish when the test says so.
+class _ManualSongs extends InMemorySongRepository {
+  _ManualSongs({super.initialSongs});
+
+  final saves = <Completer<bool>>[];
+  final deletes = <Completer<bool>>[];
+
+  @override
+  Future<Either<Failure, Song>> saveSong(Song song) async {
+    final ok = Completer<bool>();
+    saves.add(ok);
+    return await ok.future
+        ? super.saveSong(song)
+        : Left(BackendErrorCode.notOwner.failure());
+  }
+
+  @override
+  Future<Either<Failure, void>> deleteSong(String id) async {
+    final ok = Completer<bool>();
+    deletes.add(ok);
+    return await ok.future
+        ? super.deleteSong(id)
+        : Left(BackendErrorCode.notOwner.failure());
+  }
+}
+
+Future<ProviderContainer> _loaded(InMemorySongRepository repository) async {
+  final container = ProviderContainer(
+    overrides: [songRepositoryProvider.overrideWithValue(repository)],
+  );
+  addTearDown(container.dispose);
+  container.listen(repertoireProvider, (_, _) {});
+  await container.read(repertoireProvider.future);
+  return container;
+}
+
+List<String> _keys(ProviderContainer container) => [
+  for (final s in container.read(repertoireProvider).value!) '${s.id}:${s.key}',
+];
+
 Song song(String id, {String key = 'G'}) => Song(
   id: id,
   title: 'Song $id',
@@ -28,6 +70,23 @@ Song song(String id, {String key = 'G'}) => Song(
   createdAt: DateTime(2026),
   updatedAt: DateTime(2026),
 );
+
+/// Lists a song that is not there any more.
+class _GoneSongs extends InMemorySongRepository {
+  _GoneSongs(this.real) : super(initialSongs: const []);
+  final InMemorySongRepository real;
+
+  @override
+  Future<Either<Failure, List<Song>>> getAllSongs() async => Right([song('a')]);
+
+  @override
+  Future<Either<Failure, Song>> getSongById(String id) => real.getSongById(id);
+
+  /// The database refuses it, without a code; the fake would accept it.
+  @override
+  Future<Either<Failure, void>> deleteSong(String id) async =>
+      const Left(CacheFailure(message: 'not found'));
+}
 
 void main() {
   test('a refused write keeps the list and hands the failure back', () async {
@@ -57,5 +116,89 @@ void main() {
     final deleted = await notifier.deleteSong('a');
     expect(deleted, isNotNull);
     expect(container.read(repertoireProvider).value, hasLength(2));
+  });
+
+  group('overlapping writes: a failure reverts only its own song', () {
+    late _ManualSongs repository;
+    late ProviderContainer container;
+    late Repertoire notifier;
+
+    setUp(() async {
+      repository = _ManualSongs(initialSongs: [song('a'), song('b')]);
+      container = await _loaded(repository);
+      notifier = container.read(repertoireProvider.notifier);
+    });
+
+    test('update', () async {
+      final first = notifier.updateSong(song('a', key: 'A'));
+      final second = notifier.updateSong(song('b', key: 'B'));
+      repository.saves[1].complete(true);
+      expect(await second, isNull);
+      repository.saves[0].complete(false);
+      expect(await first, isNotNull);
+      expect(_keys(container), ['a:G', 'b:B']);
+    });
+
+    test('add', () async {
+      final first = notifier.addSong(song('c'));
+      final second = notifier.addSong(song('d'));
+      repository.saves[1].complete(true);
+      await second;
+      repository.saves[0].complete(false);
+      await first;
+      expect(_keys(container), ['a:G', 'b:G', 'd:G']);
+    });
+
+    test('delete', () async {
+      final first = notifier.deleteSong('a');
+      final second = notifier.updateSong(song('b', key: 'B'));
+      repository.saves[0].complete(true);
+      await second;
+      repository.deletes[0].complete(false);
+      expect(await first, isNotNull);
+      expect(_keys(container), ['a:G', 'b:B']);
+    });
+
+    test('a refused add of a stored id keeps the stored song', () async {
+      final added = notifier.addSong(song('a', key: 'E'));
+      expect(_keys(container), ['a:E', 'b:G']);
+      repository.saves[0].complete(false);
+      await added;
+      expect(_keys(container), ['a:G', 'b:G']);
+    });
+  });
+
+  test('deleting a song that is already gone leaves no ghost', () async {
+    final repository = InMemorySongRepository(initialSongs: const []);
+    final gone = _GoneSongs(repository);
+    final other = ProviderContainer(
+      overrides: [songRepositoryProvider.overrideWithValue(gone)],
+    );
+    addTearDown(other.dispose);
+    other.listen(repertoireProvider, (_, _) {});
+    await other.read(repertoireProvider.future);
+    expect(other.read(repertoireProvider).value, hasLength(1));
+
+    final failure = await other
+        .read(repertoireProvider.notifier)
+        .deleteSong('a');
+
+    expect(failure, isNull);
+    expect(other.read(repertoireProvider).value, isEmpty);
+  });
+
+  test('a write before the list is loaded reloads it', () async {
+    final container = ProviderContainer(
+      overrides: [
+        songRepositoryProvider.overrideWithValue(
+          InMemorySongRepository(initialSongs: [song('a')]),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(repertoireProvider, (_, _) {});
+    await container.read(repertoireProvider.notifier).addSong(song('c'));
+    final songs = await container.read(repertoireProvider.future);
+    expect(songs.map((s) => s.id), ['a', 'c']);
   });
 }

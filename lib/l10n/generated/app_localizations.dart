@@ -1538,17 +1538,23 @@ abstract class AppLocalizations {
   /// **'Score Editor'**
   String get scoreEditor;
 
-  /// Snackbar confirming notation changes saved
+  /// Always visible notice in the notation editor
   ///
   /// In en, this message translates to:
-  /// **'Notation changes saved to Song!'**
-  String get notationSavedSuccess;
+  /// **'Preview only: changes to the notes aren\'\'t saved yet.'**
+  String get notationPreviewNotice;
 
-  /// Snackbar error when saving score
+  /// Shown while an imported or scanned song is being saved
   ///
   /// In en, this message translates to:
-  /// **'Failed to save score: {error}'**
-  String failedToSaveScore(String error);
+  /// **'Adding to your repertoire…'**
+  String get addingToRepertoire;
+
+  /// Some songs of a text import could not be saved
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved} of {total} songs. {reason}'**
+  String partialImportError(int saved, int total, String reason);
 
   /// Title for playback tempo dialog
   ///
