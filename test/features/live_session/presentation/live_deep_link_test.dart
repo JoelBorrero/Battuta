@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../../support/app_harness.dart';
 import '../../../support/fake_auth_repository.dart';
 import '../../../support/fake_organization_repository.dart';
+import '../../../support/live_fakes.dart';
 import '../../../support/team_fixtures.dart';
 
 void main() {
@@ -48,12 +49,14 @@ void main() {
     await tester.pumpAndSettle();
     // The handshake finishes on the real event loop; the fake clock needs a
     // pump between each wait to run what that completed.
-    for (var i = 0; i < 4; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pumpAndSettle();
-    }
+    await pumpUntil(
+      tester,
+      () =>
+          director.connectedFollowersCount == 1 &&
+          find.text('SYNCED').evaluate().isNotEmpty,
+      what: 'the link to join',
+    );
+    await tester.pumpAndSettle();
 
     expect(find.byType(LiveSessionPage), findsOneWidget);
     expect(find.text('SYNCED'), findsOneWidget);
@@ -124,13 +127,12 @@ void main() {
       return (h: h, container: container, other: other, otherPort: otherPort);
     }
 
-    Future<void> settleReal(WidgetTester tester) async {
-      for (var i = 0; i < 4; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
-        );
-        await tester.pumpAndSettle();
-      }
+    Future<void> settleReal(
+      WidgetTester tester,
+      bool Function() condition,
+    ) async {
+      await pumpUntil(tester, condition, what: 'the switch to finish');
+      await tester.pumpAndSettle();
     }
 
     Future<void> end(WidgetTester tester, ProviderContainer container) async {
@@ -182,7 +184,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('live_switch_join')));
       await tester.pumpAndSettle();
-      await settleReal(tester);
+      await settleReal(
+        tester,
+        () =>
+            t.other.connectedFollowersCount == 1 &&
+            t.container.read(liveSyncControllerProvider).isConnected &&
+            !t.container.read(liveSyncControllerProvider).isDirector,
+      );
 
       s = t.container.read(liveSyncControllerProvider);
       expect(s.isDirector, isFalse);

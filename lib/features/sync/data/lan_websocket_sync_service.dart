@@ -9,6 +9,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../domain/models/live_frames.dart';
 import '../domain/models/live_join_address.dart';
 import '../domain/services/live_sync_service.dart';
@@ -26,6 +28,15 @@ class LiveConnectException implements Exception {
 
   @override
   String toString() => 'LiveConnectException: $message';
+}
+
+/// Thrown by [LanWebSocketSyncService.startDirectorServer] when a Leave or a
+/// join arrived while the start was running.
+class LiveHostCancelled implements Exception {
+  const LiveHostCancelled();
+
+  @override
+  String toString() => 'LiveHostCancelled';
 }
 
 class LanWebSocketSyncService implements LiveSyncService {
@@ -55,6 +66,10 @@ class LanWebSocketSyncService implements LiveSyncService {
 
   /// Bumped on every connect / disconnect so a stale reconnect loop stops.
   int _generation = 0;
+
+  /// Bumped on every Leave and join, never by a start, so a start that was
+  /// asked for before one of them gives up instead of undoing it.
+  int _hostEpoch = 0;
 
   LiveSyncStatus _status = LiveSyncStatus.disconnected;
   LiveSyncMode _mode;
@@ -120,16 +135,20 @@ class LanWebSocketSyncService implements LiveSyncService {
   ///
   /// When [port] is taken an ephemeral port is used instead; passing
   /// `port: 0` asks for one straight away. Returns the bound port.
+  ///
+  /// Throws [LiveHostCancelled] when [disconnect] or [connect] is called
+  /// before the server is up.
   Future<int> startDirectorServer({
     Object? address,
     int port = liveDefaultPort,
   }) {
     // Calls run one after the other: each one closes what the previous one
     // bound before binding, so two taps never leave a server behind.
+    final epoch = _hostEpoch;
     final previous = _hostTail;
     final run = previous == null
-        ? _bindDirectorServer(address, port)
-        : previous.then((_) => _bindDirectorServer(address, port));
+        ? _bindDirectorServer(address, port, epoch)
+        : previous.then((_) => _bindDirectorServer(address, port, epoch));
     final tail = run.then<void>((_) {}, onError: (Object _) {});
     _hostTail = tail;
     unawaited(
@@ -143,14 +162,16 @@ class LanWebSocketSyncService implements LiveSyncService {
   /// The last queued hosting start, or `null` when none is running.
   Future<void>? _hostTail;
 
-  Future<int> _bindDirectorServer(Object? address, int port) async {
+  Future<int> _bindDirectorServer(Object? address, int port, int epoch) async {
+    _checkHostEpoch(epoch);
     // Restarting the server (the app came back from the background) keeps
     // what the director published, so followers that reconnect catch up.
     final session = _lastSessionText;
     final position = _lastPositionText;
     final cue = _lastCueText;
     final sequence = _sequenceNumber;
-    await disconnect();
+    await _close();
+    _checkHostEpoch(epoch);
     _lastSessionText = session;
     _lastPositionText = position;
     _lastCueText = cue;
@@ -163,6 +184,7 @@ class LanWebSocketSyncService implements LiveSyncService {
     try {
       server = await HttpServer.bind(bindAddress, port);
     } on SocketException {
+      _checkHostEpoch(epoch);
       if (port == 0) {
         _setStatus(LiveSyncStatus.error);
         rethrow;
@@ -170,9 +192,14 @@ class LanWebSocketSyncService implements LiveSyncService {
       try {
         server = await HttpServer.bind(bindAddress, 0);
       } on SocketException {
+        _checkHostEpoch(epoch);
         _setStatus(LiveSyncStatus.error);
         rethrow;
       }
+    }
+    if (epoch != _hostEpoch) {
+      await server.close(force: true);
+      throw const LiveHostCancelled();
     }
     _server = server;
 
@@ -189,10 +216,22 @@ class LanWebSocketSyncService implements LiveSyncService {
     return server.port;
   }
 
+  void _checkHostEpoch(int epoch) {
+    if (epoch != _hostEpoch) throw const LiveHostCancelled();
+  }
+
+  /// Closes the server socket and nothing else, as iOS does to a suspended
+  /// app: the status and the followers stay as they were.
+  @visibleForTesting
+  Future<void> closeServerSocket() async => _server?.close(force: true);
+
   @override
   Future<void> connect(String host, int port, {String? token}) async {
-    await disconnect();
+    final closing = disconnect();
     final generation = _generation;
+    await closing;
+    // Left, joined elsewhere or started hosting while closing.
+    if (generation != _generation) return;
     _setStatus(LiveSyncStatus.connecting);
 
     _target = (host: host, port: port);
@@ -293,30 +332,45 @@ class LanWebSocketSyncService implements LiveSyncService {
   }
 
   @override
-  Future<void> disconnect() async {
-    _generation++;
-    _target = null;
-    await _clientSub?.cancel();
-    _clientSub = null;
+  Future<void> disconnect() {
+    _hostEpoch++;
+    // Forgotten at once: a start that follows must not bring it back while
+    // the close is still under way.
+    _sequenceNumber = 0;
+    _lastSessionText = null;
+    _lastPositionText = null;
+    _lastCueText = null;
+    return _close();
+  }
 
+  /// Closes what this call finds open. Everything is taken before the first
+  /// await, so a slow close never touches what was opened after it.
+  Future<void> _close() async {
+    final generation = ++_generation;
+    _target = null;
+    final cancelling = _clientSub?.cancel();
+    _clientSub = null;
     final socket = _clientSocket;
     _clientSocket = null;
-
+    final server = _server;
+    _server = null;
     final clients = List.of(_connectedClients);
     _connectedClients.clear();
     _clientNames.clear();
+
+    await cancelling;
     // In parallel and bounded: a peer that vanished from Wi-Fi never answers
     // the close handshake, and Leave / End must not wait for it.
     await Future.wait([
       if (socket != null) _closeQuietly(socket),
       for (final client in clients) _closeQuietly(client),
+      if (server != null) server.close(force: true),
     ]);
-    if (clients.isNotEmpty) _followersController.add(const []);
-
-    if (_server != null) {
-      await _server?.close(force: true);
-      _server = null;
+    if (clients.isNotEmpty && !_followersController.isClosed) {
+      _followersController.add(followerNames);
     }
+    // A newer close ran meanwhile: the state is no longer this one's.
+    if (generation != _generation) return;
 
     _lastSeenSequenceNumber = -1;
     _sequenceNumber = 0;

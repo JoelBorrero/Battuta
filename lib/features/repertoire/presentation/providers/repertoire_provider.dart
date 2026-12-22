@@ -160,8 +160,11 @@ class Repertoire extends _$Repertoire {
 
     final error = (await repository.deleteSong(songId)).getLeft().toNullable();
     if (error == null) {
-      // The list was not loaded: there was nothing to remove it from.
-      if (ref.mounted && songs == null) ref.invalidateSelf();
+      if (ref.mounted) {
+        // The list was not loaded: there was nothing to remove it from.
+        if (songs == null) ref.invalidateSelf();
+        _forget(songId);
+      }
       return null;
     }
 
@@ -171,6 +174,7 @@ class Repertoire extends _$Repertoire {
         BackendErrorCode.versionNotFound;
     final result = gone ? null : error;
     if (!ref.mounted) return result;
+    if (gone) _forget(songId);
     if (songs == null) {
       ref.invalidateSelf();
     } else if (!gone && previous != null) {
@@ -183,6 +187,13 @@ class Repertoire extends _$Repertoire {
     }
     return result;
   }
+
+  /// The song is gone from the database: whoever read it while the delete was
+  /// still running reads again. Through the container, because
+  /// `songByIdProvider` watches this provider and `ref.invalidate` would throw
+  /// a CircularDependencyError.
+  void _forget(String songId) =>
+      ref.container.invalidate(songByIdProvider(songId));
 
   /// Saves [song], touching only its own entry in the list: other writes may
   /// be under way, and a failed one must not undo them.

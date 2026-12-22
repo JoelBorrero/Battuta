@@ -124,8 +124,11 @@ class BonsoirSessionDiscovery implements LiveSessionDiscovery {
     required String directorName,
     required int port,
   }) async {
-    await stopAdvertising();
-    final generation = ++_advertiseGeneration;
+    final stopping = stopAdvertising();
+    // Recorded before the wait, so a stop that arrives during it is not lost.
+    final generation = _advertiseGeneration;
+    await stopping;
+    if (generation != _advertiseGeneration) return;
     try {
       final broadcast = BonsoirBroadcast(
         service: BonsoirService(

@@ -118,9 +118,9 @@ class _LivePerformancePageState extends ConsumerState<LivePerformancePage> {
       try {
         // Disposed meanwhile: never take the lock, always release it.
         if (on && !_disposed) {
-          await _wakeLock.enable();
+          await _wakeLock.enable(this);
         } else {
-          await _wakeLock.disable();
+          await _wakeLock.disable(this);
         }
       } catch (_) {
         // A missing plugin must not break the performance.

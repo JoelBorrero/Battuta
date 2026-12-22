@@ -22,20 +22,22 @@ class SlowMemoryStorage extends MemoryStorage {
   }
 }
 
-/// Records wake lock calls; [held] is the current state.
+/// Records wake lock calls; [held] while anything holds the lock.
 class FakeScreenWakeLock implements ScreenWakeLock {
   final List<String> calls = [];
-  bool held = false;
+  final Set<Object> _holders = {};
+
+  bool get held => _holders.isNotEmpty;
 
   @override
-  Future<void> enable() async {
+  Future<void> enable(Object holder) async {
     calls.add('enable');
-    held = true;
+    _holders.add(holder);
   }
 
   @override
-  Future<void> disable() async {
+  Future<void> disable(Object holder) async {
     calls.add('disable');
-    held = false;
+    _holders.remove(holder);
   }
 }

@@ -1,5 +1,6 @@
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/core/database/database_providers.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/core/platform/screen_wake_lock.dart';
 import 'package:battuta/core/services/device_preferences_storage.dart';
 import 'package:battuta/features/live_session/domain/performance_plan.dart';
@@ -17,7 +18,9 @@ import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/presentation/pages/setlist_detail_page.dart';
 import 'package:battuta/features/repertoire/presentation/pages/song_detail_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/settings/presentation/providers/stage_preferences_provider.dart';
 import 'package:battuta/features/sync/domain/models/live_frames.dart';
+import 'package:battuta/features/sync/domain/models/live_join_address.dart';
 import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
 import 'package:battuta/features/sync/presentation/providers/live_follow_provider.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
@@ -29,6 +32,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart' show Either, Left;
 import 'package:go_router/go_router.dart';
 
 import '../../../../support/device_prefs_fakes.dart';
@@ -66,6 +70,45 @@ Song songOf(
   createdAt: DateTime(2026),
   updatedAt: DateTime(2026),
 );
+
+/// Reads that can be made to fail, and a delete that takes its time: the song
+/// stays readable until it is over.
+class FailingSongRepository extends InMemorySongRepository {
+  FailingSongRepository(List<Song> songs) : super(initialSongs: songs);
+
+  bool failReads = false;
+  bool failDelete = false;
+  Duration deleteDelay = Duration.zero;
+
+  @override
+  Future<Either<Failure, List<Song>>> getAllSongs() async => failReads
+      ? const Left(CacheFailure(message: 'read failed'))
+      : await super.getAllSongs();
+
+  @override
+  Future<Either<Failure, void>> deleteSong(String id) async {
+    if (deleteDelay > Duration.zero) await Future<void>.delayed(deleteDelay);
+    if (failDelete) return const Left(CacheFailure(message: 'delete failed'));
+    return super.deleteSong(id);
+  }
+}
+
+class FailingSetlistRepository extends InMemorySetlistRepository {
+  FailingSetlistRepository(List<Setlist> setlists)
+    : super(initialSetlists: setlists);
+
+  bool failReads = false;
+
+  @override
+  Future<Either<Failure, List<Setlist>>> getAllSetlists() async => failReads
+      ? const Left(CacheFailure(message: 'read failed'))
+      : await super.getAllSetlists();
+
+  @override
+  Future<Either<Failure, Setlist>> getSetlistById(String id) async => failReads
+      ? const Left(CacheFailure(message: 'read failed'))
+      : await super.getSetlistById(id);
+}
 
 void main() {
   late FakeLiveSyncService service;
@@ -127,18 +170,22 @@ void main() {
 
   ProviderContainer makeContainer({
     bool withSongs = true,
+    InMemorySongRepository? songs,
+    InMemorySetlistRepository? setlists,
     List<Override> extra = const [],
   }) {
     final c = ProviderContainer(
       retry: (_, _) => null,
       overrides: [
         songRepositoryProvider.overrideWithValue(
-          InMemorySongRepository(
-            initialSongs: withSongs ? [wayMaker, grace] : const [],
-          ),
+          songs ??
+              InMemorySongRepository(
+                initialSongs: withSongs ? [wayMaker, grace] : const [],
+              ),
         ),
         setlistRepositoryProvider.overrideWithValue(
-          InMemorySetlistRepository(initialSetlists: [setlist, setlist2]),
+          setlists ??
+              InMemorySetlistRepository(initialSetlists: [setlist, setlist2]),
         ),
         screenWakeLockProvider.overrideWithValue(FakeScreenWakeLock()),
         devicePreferencesStorageProvider.overrideWithValue(storage),
@@ -554,6 +601,32 @@ void main() {
       // Ending the session releases it.
       await container.read(liveSyncControllerProvider.notifier).disconnect();
       expect(container.read(liveSyncControllerProvider).performing, isNull);
+      // Releasing it leaves a zero-length Riverpod timer.
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('joining another session forgets the performed set', (
+      tester,
+    ) async {
+      await pumpDirector(tester);
+      await tester.pumpWidget(const SizedBox());
+      final sync = container.read(liveSyncControllerProvider.notifier);
+
+      await sync.joinAddress(
+        const LiveJoinAddress(host: '192.168.1.9', port: 47320),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(liveSyncControllerProvider).performing, isNull);
+      // The released controller is disposed on a zero-length timer.
+      await tester.pump(const Duration(milliseconds: 1));
+
+      // Hosting again: no card, and nothing of the old set goes out.
+      final sent = service.published.length;
+      sync.setSyncMode(LiveSyncMode.director);
+      service.emitStatus(LiveSyncStatus.connected);
+      await tester.pumpAndSettle();
+      expect(container.read(liveSyncControllerProvider).performing, isNull);
+      expect(service.published.length, sent);
     });
 
     testWidgets('a re-hosted session hears the next cue again', (tester) async {
@@ -594,13 +667,19 @@ void main() {
       WidgetTester tester, {
       required LiveSyncMode mode,
       bool withSongs = false,
+      InMemorySongRepository? songs,
+      InMemorySetlistRepository? setlists,
     }) async {
       phone(tester);
       service = FakeLiveSyncService(
         status: LiveSyncStatus.connected,
         mode: mode,
       );
-      final container = makeContainer(withSongs: withSongs);
+      final container = makeContainer(
+        withSongs: withSongs,
+        songs: songs,
+        setlists: setlists,
+      );
       container.read(liveSyncControllerProvider);
       router = GoRouter(
         // As in the app: the tab inside a shell, the performances outside it.
@@ -619,6 +698,7 @@ void main() {
             path: AppRoutes.livePerform,
             builder: (_, state) => LivePerformancePage(
               setlistId: state.uri.queryParameters['setlist'],
+              songId: state.uri.queryParameters['song'],
             ),
           ),
         ],
@@ -866,6 +946,231 @@ void main() {
       expect((state().songIndex, state().cueIndex), (1, 2));
       expect(service.positions.last.songIndex, 1);
       expect(service.positions.last.cueIndex, 2);
+    });
+
+    testWidgets('closing a page over the Live tab keeps the screen awake', (
+      tester,
+    ) async {
+      final container = await pumpLive(
+        tester,
+        mode: LiveSyncMode.director,
+        withSongs: true,
+      );
+      final lock = container.read(screenWakeLockProvider) as FakeScreenWakeLock;
+      expect(lock.held, isTrue);
+      router.push(AppRoutes.performSetlist('set'));
+      await tester.pumpAndSettle();
+
+      // Off and on again with both pages mounted.
+      final preferences = container.read(stagePreferencesProvider.notifier);
+      await preferences.setKeepScreenAwake(false);
+      await tester.pumpAndSettle();
+      expect(lock.held, isFalse);
+      await preferences.setKeepScreenAwake(true);
+      await tester.pumpAndSettle();
+      expect(lock.held, isTrue);
+
+      await endPerformance(tester);
+      expect(find.byType(LivePerformancePage), findsNothing);
+      expect(lock.held, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(lock.held, isFalse);
+    });
+
+    group('with the performance page closed', () {
+      late ProviderContainer container;
+
+      Iterable<LiveSessionFrame> sessions() =>
+          service.published.whereType<LiveSessionFrame>();
+
+      Future<void> performAndClose(
+        WidgetTester tester, {
+        String? route,
+        InMemorySongRepository? songs,
+        InMemorySetlistRepository? setlists,
+      }) async {
+        container = await pumpLive(
+          tester,
+          mode: LiveSyncMode.director,
+          withSongs: true,
+          songs: songs,
+          setlists: setlists,
+        );
+        router.push(route ?? AppRoutes.performSetlist('set'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('perf_next')));
+        await tester.pumpAndSettle();
+        await endPerformance(tester);
+        expect(find.byType(LivePerformancePage), findsNothing);
+      }
+
+      // `read` only: a listener here would keep the controller awake by
+      // itself and hide the bug.
+      PerformanceState state() => container.read(performanceControllerProvider);
+
+      ({String title, String route})? performing() =>
+          container.read(liveSyncControllerProvider).performing;
+
+      testWidgets('editing a song sends the set again', (tester) async {
+        await performAndClose(tester);
+        final before = sessions().length;
+
+        await container
+            .read(repertoireProvider.notifier)
+            .updateSong(wayMaker.copyWith(title: 'Way Maker (edit)'));
+        await tester.pumpAndSettle();
+
+        expect(sessions().length, before + 1);
+        expect(sessions().last.songs.first.title, 'Way Maker (edit)');
+        expect((state().songIndex, state().cueIndex), (0, 1));
+      });
+
+      testWidgets('editing the setlist keeps the place', (tester) async {
+        await performAndClose(tester);
+        final before = sessions().length;
+
+        await container
+            .read(setlistsProvider.notifier)
+            .updateSetlist(
+              setlist.copyWith(
+                items: [
+                  setlist.items[0].copyWith(orderIndex: 1),
+                  setlist.items[1].copyWith(orderIndex: 0),
+                ],
+              ),
+            );
+        await tester.pumpAndSettle();
+
+        expect(sessions().length, before + 1);
+        expect((state().songIndex, state().cueIndex), (1, 1));
+        expect(service.positions.last.songIndex, 1);
+        expect(service.positions.last.cueIndex, 1);
+
+        // The performed song leaves the set: the followers hear where it is.
+        await container
+            .read(setlistsProvider.notifier)
+            .updateSetlist(setlist.copyWith(items: [setlist.items[1]]));
+        await tester.pumpAndSettle();
+
+        expect(sessions().length, before + 2);
+        expect(service.positions.last.songIndex, 0);
+        expect(service.positions.last.cueIndex, 0);
+      });
+
+      testWidgets('renaming the setlist renames the card', (tester) async {
+        await performAndClose(tester);
+        final before = sessions().length;
+
+        await container
+            .read(setlistsProvider.notifier)
+            .updateSetlist(setlist.copyWith(title: 'Morning'));
+        await tester.pumpAndSettle();
+
+        expect(sessions().length, before + 1);
+        expect(performing()?.title, 'Morning');
+        expect(find.text('Now performing: Morning'), findsOneWidget);
+      });
+
+      testWidgets('deleting the setlist removes the card', (tester) async {
+        await performAndClose(tester);
+        final sent = service.published.length;
+
+        await container.read(setlistsProvider.notifier).deleteSetlist('set');
+        await tester.pumpAndSettle();
+
+        expect(performing(), isNull);
+        expect(find.byKey(const ValueKey('live_now_performing')), findsNothing);
+        expect(service.published.length, sent);
+      });
+
+      testWidgets('switching sets: the old one no longer sends', (
+        tester,
+      ) async {
+        await performAndClose(tester);
+        router.push(AppRoutes.performSetlist('set2'));
+        await tester.pumpAndSettle();
+        await endPerformance(tester);
+        final sent = service.published.length;
+
+        await container
+            .read(setlistsProvider.notifier)
+            .updateSetlist(setlist.copyWith(title: 'Morning'));
+        await tester.pumpAndSettle();
+
+        expect(service.published.length, sent);
+        expect(performing()?.title, 'Evening');
+      });
+
+      testWidgets('a failed read keeps the performance', (tester) async {
+        final songs = FailingSongRepository([wayMaker, grace]);
+        final setlists = FailingSetlistRepository([setlist, setlist2]);
+        await performAndClose(tester, songs: songs, setlists: setlists);
+
+        songs.failReads = true;
+        container.invalidate(repertoireProvider);
+        await tester.pumpAndSettle();
+        expect(performing()?.title, 'Sunday');
+
+        setlists.failReads = true;
+        container.invalidate(setlistsProvider);
+        await tester.pumpAndSettle();
+        expect(performing()?.title, 'Sunday');
+        expect(find.text('Now performing: Sunday'), findsOneWidget);
+      });
+
+      for (final fails in [false, true]) {
+        testWidgets(
+          fails
+              ? 'a slow delete that fails keeps the performed song'
+              : 'deleting the performed song removes the card, even slowly',
+          (tester) async {
+            final songs = FailingSongRepository([wayMaker, grace])
+              ..deleteDelay = const Duration(seconds: 1)
+              ..failDelete = fails;
+            await performAndClose(
+              tester,
+              route: AppRoutes.performSong('a'),
+              songs: songs,
+            );
+            expect(performing()?.title, 'Way Maker');
+
+            final deleted = container
+                .read(repertoireProvider.notifier)
+                .deleteSong('a');
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 2));
+            expect(await deleted, fails ? isNotNull : isNull);
+            await tester.pumpAndSettle();
+
+            expect(performing()?.title, fails ? 'Way Maker' : null);
+            expect(
+              find.byKey(const ValueKey('live_now_performing')),
+              fails ? findsOneWidget : findsNothing,
+            );
+          },
+        );
+      }
+
+      testWidgets('after hosting ends the set starts from the top', (
+        tester,
+      ) async {
+        await performAndClose(tester);
+        await container.read(liveSyncControllerProvider.notifier).disconnect();
+        await tester.pumpAndSettle();
+
+        container
+            .read(liveSyncControllerProvider.notifier)
+            .setSyncMode(LiveSyncMode.director);
+        service.emitStatus(LiveSyncStatus.connected);
+        await tester.pumpAndSettle();
+        router.push(AppRoutes.performSetlist('set'));
+        await tester.pumpAndSettle();
+
+        expect((state().songIndex, state().cueIndex), (0, 0));
+        expect(service.positions.last.cueIndex, 0);
+      });
     });
 
     testWidgets('does not open over a dialog', (tester) async {

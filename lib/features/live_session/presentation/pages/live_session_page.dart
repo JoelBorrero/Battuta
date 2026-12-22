@@ -32,8 +32,7 @@ class LiveSessionPage extends ConsumerStatefulWidget {
   ConsumerState<LiveSessionPage> createState() => _LiveSessionPageState();
 }
 
-class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
-    with WidgetsBindingObserver {
+class _LiveSessionPageState extends ConsumerState<LiveSessionPage> {
   /// End stops the band's session, so a stray tap mid-song must not do it.
   Future<void> _confirmEnd(
     BuildContext context,
@@ -119,7 +118,6 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _syncNotifier = ref.read(liveSyncControllerProvider.notifier);
     _wakeLock = ref.read(screenWakeLockProvider);
     _setWakeLock(ref.read(stagePreferencesProvider).keepScreenAwake);
@@ -138,12 +136,6 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
           AppLocalizations.of(context)?.liveDefaultSessionName ??
           'Live session';
     }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // iOS may have closed the host's server while the app was suspended.
-    if (state == AppLifecycleState.resumed) _syncNotifier.ensureHosting();
   }
 
   /// The song the director has on stage; "Song unavailable" for one without a
@@ -196,9 +188,9 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
       try {
         // Disposed meanwhile: never take the lock, always release it.
         if (on && !_disposed) {
-          await _wakeLock.enable();
+          await _wakeLock.enable(this);
         } else {
-          await _wakeLock.disable();
+          await _wakeLock.disable(this);
         }
       } catch (_) {
         // A missing plugin must not break the Live page.
@@ -209,7 +201,6 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
   @override
   void dispose() {
     _disposed = true;
-    WidgetsBinding.instance.removeObserver(this);
     _setWakeLock(false);
     // Deferred: provider state must not change while the tree is torn down.
     Future<void>.microtask(_syncNotifier.stopBrowsing);

@@ -6,6 +6,8 @@ import 'package:battuta/features/sync/domain/models/live_frames.dart';
 import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/live_fakes.dart';
+
 LivePositionFrame _position({int cueIndex = 0}) => LivePositionFrame(
   songIndex: 0,
   cueIndex: cueIndex,
@@ -43,8 +45,10 @@ void main() {
         await followerA.connect('127.0.0.1', port);
         await followerB.connect('127.0.0.1', port);
 
-        // Brief yield for socket handshake
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await waitUntil(
+          () => director.connectedFollowersCount == 2,
+          what: 'both followers',
+        );
 
         expect(followerA.status, LiveSyncStatus.connected);
         expect(followerB.status, LiveSyncStatus.connected);
@@ -77,7 +81,13 @@ void main() {
 
         await named.connect('127.0.0.1', port);
         await other.connect('127.0.0.1', port);
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await waitUntil(
+          () => director.followerNames.toSet().containsAll([
+            'Joel iPad',
+            'Ana Galaxy',
+          ]),
+          what: 'both hello names',
+        );
 
         expect(director.connectedFollowersCount, 2);
         expect(
@@ -86,7 +96,10 @@ void main() {
         );
 
         await other.disconnect();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await waitUntil(
+          () => director.followerNames.length == 1,
+          what: 'the follower to drop',
+        );
         expect(director.followerNames, ['Joel iPad']);
       });
 
@@ -139,8 +152,10 @@ void main() {
         addTearDown(follower.dispose);
         final port = await director.startDirectorServer(port: 0);
         await follower.connect('127.0.0.1', port);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        expect(director.connectedFollowersCount, 1);
+        await waitUntil(
+          () => director.connectedFollowersCount == 1,
+          what: 'the follower',
+        );
 
         final statuses = <LiveSyncStatus>[];
         final sub = follower.statusStream.listen(statuses.add);
@@ -148,15 +163,18 @@ void main() {
 
         // Director goes away and comes back on the same port.
         await director.disconnect();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(follower.status, LiveSyncStatus.reconnecting);
-        await director.startDirectorServer(port: port);
+        await waitUntil(
+          () => follower.status == LiveSyncStatus.reconnecting,
+          what: 'reconnecting',
+        );
+        expect(await director.startDirectorServer(port: port), port);
 
-        for (var i = 0; i < 40 && director.connectedFollowersCount < 1; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        expect(director.connectedFollowersCount, 1);
-        expect(follower.status, LiveSyncStatus.connected);
+        await waitUntil(
+          () =>
+              director.connectedFollowersCount == 1 &&
+              follower.status == LiveSyncStatus.connected,
+          what: 'the follower to come back',
+        );
         expect(statuses, contains(LiveSyncStatus.reconnecting));
 
         // Frames flow again.
@@ -185,9 +203,7 @@ void main() {
         for (var i = 0; i < 40; i++) {
           director.publishPosition(_position(cueIndex: i));
         }
-        for (var i = 0; i < 40 && heard.length < 40; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
+        await waitUntil(() => heard.length == 40, what: 'all 40 positions');
         expect(heard.last.cueIndex, 39);
 
         // The director app is killed and relaunched: a brand new service
@@ -195,11 +211,13 @@ void main() {
         await director.disconnect();
         final relaunched = LanWebSocketSyncService();
         addTearDown(relaunched.dispose);
-        await relaunched.startDirectorServer(port: port);
-        for (var i = 0; i < 40 && relaunched.connectedFollowersCount < 1; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        expect(relaunched.connectedFollowersCount, 1);
+        expect(await relaunched.startDirectorServer(port: port), port);
+        await waitUntil(
+          () =>
+              relaunched.connectedFollowersCount == 1 &&
+              follower.status == LiveSyncStatus.connected,
+          what: 'the follower to reach the relaunched director',
+        );
 
         final moved = Completer<LivePositionFrame>();
         final sub = follower.frames.listen((f) {
@@ -259,8 +277,163 @@ void main() {
         expect(follower.status, LiveSyncStatus.connected);
         // Still followed: a dropped socket must trigger a reconnect.
         await director.disconnect();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        expect(follower.status, LiveSyncStatus.reconnecting);
+        await waitUntil(
+          () => follower.status == LiveSyncStatus.reconnecting,
+          what: 'reconnecting',
+        );
+      });
+
+      group('a Leave or join while a start runs', () {
+        late LanWebSocketSyncService other;
+        late int otherPort;
+
+        setUp(() async {
+          other = LanWebSocketSyncService();
+          otherPort = await other.startDirectorServer(port: 0);
+        });
+
+        tearDown(() => other.dispose());
+
+        final cancelled = throwsA(isA<LiveHostCancelled>());
+
+        Future<void> expectAnswers(int port) async {
+          final probe = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            port,
+            timeout: const Duration(seconds: 2),
+          );
+          probe.destroy();
+        }
+
+        /// A director whose next close is held for a second.
+        Future<void> holdTheNextClose() async {
+          final port = await director.startDirectorServer(port: 0);
+          addTearDown(await connectStuckFollower(port));
+          await waitUntil(
+            () => director.connectedFollowersCount == 1,
+            what: 'the stuck follower',
+          );
+          fillStuckFollowers(director);
+        }
+
+        test('Leave right after a start leaves no server', () async {
+          final start = expectLater(
+            director.startDirectorServer(port: 0),
+            cancelled,
+          );
+          await director.disconnect();
+          await start;
+
+          expect(director.serverPort, isNull);
+          expect(director.status, LiveSyncStatus.disconnected);
+        });
+
+        test('a join right after a start is left alone', () async {
+          final start = expectLater(
+            director.startDirectorServer(port: 0),
+            cancelled,
+          );
+          await director.connect('127.0.0.1', otherPort);
+          await start;
+
+          expect(director.serverPort, isNull);
+          expect(director.status, LiveSyncStatus.connected);
+          await waitUntil(
+            () => other.connectedFollowersCount == 1,
+            what: 'the join',
+          );
+        });
+
+        test('a queued start is cancelled too', () async {
+          await holdTheNextClose();
+
+          final first = expectLater(
+            director.startDirectorServer(port: 0),
+            cancelled,
+          );
+          final left = director.disconnect();
+          final second = expectLater(
+            director.startDirectorServer(port: 0),
+            cancelled,
+          );
+          await director.connect('127.0.0.1', otherPort);
+          await Future.wait([first, second, left]);
+
+          expect(director.serverPort, isNull);
+          expect(director.status, LiveSyncStatus.connected);
+          await waitUntil(
+            () => other.connectedFollowersCount == 1,
+            what: 'the join',
+          );
+        });
+
+        test('three starts in a row: the last one wins', () async {
+          final ports = await Future.wait([
+            director.startDirectorServer(port: 0),
+            director.startDirectorServer(port: 0),
+            director.startDirectorServer(port: 0),
+          ]);
+
+          expect(director.serverPort, ports.last);
+          await expectAnswers(ports.last);
+        });
+
+        test('a slow Leave does not close a later join or start', () async {
+          await holdTheNextClose();
+
+          final left = director.disconnect();
+          await director.connect('127.0.0.1', otherPort);
+          final port = await director.startDirectorServer(port: 0);
+          await left;
+
+          expect(director.serverPort, port);
+          expect(director.status, LiveSyncStatus.connected);
+          await expectAnswers(port);
+        });
+
+        test('a slow Leave does not overwrite a later join', () async {
+          await holdTheNextClose();
+
+          final left = director.disconnect();
+          await director.connect('127.0.0.1', otherPort);
+          await left;
+
+          expect(director.status, LiveSyncStatus.connected);
+        });
+
+        test('a start right after a Leave forgets what was sent', () async {
+          await holdTheNextClose();
+          director.publishCue(const LiveCueFrame('old set'));
+
+          final left = director.disconnect();
+          final port = await director.startDirectorServer(port: 0);
+          await left;
+
+          final follower = LanWebSocketSyncService();
+          addTearDown(follower.dispose);
+          final heard = <LiveFrame>[];
+          final sub = follower.frames.listen(heard.add);
+          addTearDown(sub.cancel);
+          await follower.connect('127.0.0.1', port);
+          await waitUntil(
+            () => director.connectedFollowersCount == 1,
+            what: 'the follower',
+          );
+          director.publishCue(const LiveCueFrame('new set'));
+          await waitUntil(() => heard.isNotEmpty, what: 'a frame');
+          expect(heard.first, const LiveCueFrame('new set'));
+        });
+
+        test('Leave during a join that is still closing wins', () async {
+          await holdTheNextClose();
+
+          final join = director.connect('127.0.0.1', otherPort);
+          await director.disconnect();
+          await join;
+
+          expect(director.status, LiveSyncStatus.disconnected);
+          expect(director.serverPort, isNull);
+        });
       });
 
       test('Leave stops the reconnect attempts', () async {

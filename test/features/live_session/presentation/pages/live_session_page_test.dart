@@ -45,10 +45,18 @@ void main() {
   Future<void> hostSession(WidgetTester tester) async {
     await tester.tap(find.text('Director (Host)'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('live_host_toggle')));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    });
+    await tester.runAsync(
+      () => tester.tap(find.byKey(const ValueKey('live_host_toggle'))),
+    );
+    // Hosting ends in an advertisement, or in the message saying why not.
+    await pumpUntil(
+      tester,
+      () =>
+          (discovery.advertised != null &&
+              find.text('HOSTING').evaluate().isNotEmpty) ||
+          find.byKey(const ValueKey('live_issue')).evaluate().isNotEmpty,
+      what: 'hosting to start or fail',
+    );
     await tester.pumpAndSettle();
   }
 
@@ -186,12 +194,13 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('live_end_confirm')));
       // The dialog closes first; then the real socket shuts down.
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      await pumpUntil(
+        tester,
+        () => find.text('STANDALONE').evaluate().isNotEmpty,
+        what: 'the session to end',
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('STANDALONE'), findsOneWidget);
       expect(find.byKey(const ValueKey('live_end_button')), findsNothing);
       expect(discovery.advertised, isNull);
     });
@@ -259,10 +268,14 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const ValueKey('live_session_a')));
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      });
+      await tester.runAsync(
+        () => tester.tap(find.byKey(const ValueKey('live_session_a'))),
+      );
+      await pumpUntil(
+        tester,
+        () => director.followerNames.contains('Test iPad'),
+        what: 'the director to hear the follower',
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('SYNCED'), findsOneWidget);
@@ -275,8 +288,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('live_end_confirm')));
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+      await pumpUntil(
+        tester,
+        () => director.connectedFollowersCount == 0,
+        what: 'the follower to leave',
       );
       // The socket close handshake leaves a 5 s timer on the fake clock.
       await tester.pump(const Duration(seconds: 6));
@@ -327,8 +342,10 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('live_address_join')));
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      await pumpUntil(
+        tester,
+        () => find.byKey(const ValueKey('live_issue')).evaluate().isNotEmpty,
+        what: 'the join to fail',
       );
       await tester.pumpAndSettle();
 
@@ -362,10 +379,14 @@ void main() {
       // A follower joins and says hello.
       final follower = LanWebSocketSyncService(deviceName: 'Ana Galaxy');
       addTearDown(follower.dispose);
-      await tester.runAsync(() async {
-        await follower.connect('127.0.0.1', discovery.advertised!.port);
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      });
+      await tester.runAsync(
+        () => follower.connect('127.0.0.1', discovery.advertised!.port),
+      );
+      await pumpUntil(
+        tester,
+        () => find.text('Ana Galaxy').evaluate().isNotEmpty,
+        what: 'the follower to be listed',
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('1 device connected'), findsOneWidget);
@@ -373,14 +394,18 @@ void main() {
 
       // The follower leaves; the host stops.
       await tester.runAsync(follower.disconnect);
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('live_host_toggle')),
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(LiveSessionPage)),
       );
-      await tester.tap(find.byKey(const ValueKey('live_host_toggle')));
-      await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+      final leaving = container
+          .read(liveSyncControllerProvider.notifier)
+          .disconnect();
+      await pumpUntil(
+        tester,
+        () => find.text('STANDALONE').evaluate().isNotEmpty,
+        what: 'hosting to stop',
       );
+      await leaving;
       await tester.pumpAndSettle();
       // Drains the bounded close timeout of any socket still closing.
       await tester.pump(const Duration(seconds: 2));

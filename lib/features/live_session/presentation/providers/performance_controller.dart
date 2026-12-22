@@ -48,6 +48,46 @@ final performancePlanProvider = Provider.autoDispose
       return AsyncData(found == null ? null : PerformancePlan.fromSong(found));
     });
 
+/// Keeps a director's performance in step while [route]'s page may be closed:
+/// edits still reach the followers, and a set or song that is gone ends it.
+///
+/// The controller listens to it through the container, so it counts as active:
+/// without an active listener Riverpod stops recomputing the plan.
+final _directorHoldProvider = Provider.autoDispose.family<void, String>((
+  ref,
+  route,
+) {
+  final query = Uri.parse(route).queryParameters;
+  final setlistId = query['setlist'];
+  final target = (setlistId: setlistId, songId: query['song']);
+
+  // A deleted setlist reads as an error, not as "not found": it counts as gone
+  // only once the list itself has settled without it.
+  bool setlistDeleted() {
+    final all = ref.read(setlistsProvider);
+    return !all.isLoading &&
+        !all.hasError &&
+        all.hasValue &&
+        !all.requireValue.any((s) => s.id == setlistId);
+  }
+
+  ref.listen(performanceControllerProvider, (_, _) {});
+  ref.listen(performancePlanProvider(target), (_, next) {
+    final sync = ref.read(liveSyncControllerProvider.notifier);
+    switch (next) {
+      case AsyncData(value: final plan?) when plan.songs.isNotEmpty:
+        ref.read(performanceControllerProvider.notifier).setPlan(plan);
+        sync.beginPerforming(title: plan.title, route: route);
+      case AsyncData(value: null):
+        sync.endPerforming();
+      case AsyncError() when setlistId != null && setlistDeleted():
+        sync.endPerforming();
+      default:
+        break;
+    }
+  });
+});
+
 /// Immutable state of a performance.
 class PerformanceState {
   const PerformanceState({
@@ -159,8 +199,14 @@ class PerformanceState {
   );
 }
 
-/// Drives a performance. Lives while the performance page is open.
+/// Drives a performance. Lives while the performance page is open, and for a
+/// director's set as long as it is being performed.
 class PerformanceController extends Notifier<PerformanceState> {
+  /// [directs] is false for the follower's copy, which never outlives its page.
+  PerformanceController({this.directs = true});
+
+  final bool directs;
+
   /// How often a scrolling director repeats its position, so followers can
   /// correct drift.
   static const Duration heartbeat = Duration(seconds: 2);
@@ -192,22 +238,30 @@ class PerformanceController extends Notifier<PerformanceState> {
         _stopHeartbeat();
       }
     });
-    // A director's performance outlives its page: leaving the page keeps the
-    // followers' view, and the Live tab can bring the page back.
-    void Function()? release;
-    ref.listen(liveSyncControllerProvider.select((s) => s.performing != null), (
-      _,
-      keep,
-    ) {
-      if (keep) {
-        release ??= ref.keepAlive().close;
-      } else {
-        release?.call();
-        release = null;
-      }
-    }, fireImmediately: true);
+    if (directs) _holdWhilePerforming();
     ref.onDispose(_stopHeartbeat);
     return const PerformanceState();
+  }
+
+  /// A director's performance outlives its page: leaving the page keeps the
+  /// followers' view, and the Live tab can bring the page back.
+  void _holdWhilePerforming() {
+    ProviderSubscription<void>? hold;
+    void release() {
+      hold?.close();
+      hold = null;
+    }
+
+    ref.listen(liveSyncControllerProvider.select((s) => s.performing?.route), (
+      _,
+      route,
+    ) {
+      release();
+      if (route != null) {
+        hold = ref.container.listen(_directorHoldProvider(route), (_, _) {});
+      }
+    });
+    ref.onDispose(release);
   }
 
   // ── Director: publish ─────────────────────────────────────────────────
@@ -571,5 +625,5 @@ final performanceControllerProvider =
 /// device performs on its own, and the other way round.
 final followerControllerProvider =
     NotifierProvider.autoDispose<PerformanceController, PerformanceState>(
-      PerformanceController.new,
+      () => PerformanceController(directs: false),
     );

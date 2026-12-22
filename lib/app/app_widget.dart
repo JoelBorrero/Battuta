@@ -14,6 +14,7 @@ import 'package:battuta/app/routes/deep_links.dart';
 import 'package:battuta/app/theme/app_theme.dart';
 import 'package:battuta/app/theme/theme_provider.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
+import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,13 +36,31 @@ class BattutaApp extends ConsumerStatefulWidget {
   ConsumerState<BattutaApp> createState() => _BattutaAppState();
 }
 
-class _BattutaAppState extends ConsumerState<BattutaApp> {
+class _BattutaAppState extends ConsumerState<BattutaApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _connect();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // iOS may have closed the host's server while the app was suspended, and
+    // the network may have changed. A session can be running on any tab.
+    if (state == AppLifecycleState.resumed &&
+        ref.exists(liveSyncControllerProvider)) {
+      ref.read(liveSyncControllerProvider.notifier).ensureHosting();
+    }
   }
 
   Future<void> _connect() async {

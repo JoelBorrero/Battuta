@@ -87,6 +87,7 @@ class AppHarness {
   final cloudSync = FakeCloudSyncService();
   final deepLinks = FakeDeepLinkSource();
   final liveDiscovery = FakeLiveSessionDiscovery();
+  final liveResolver = FakeLanAddressResolver();
 
   Widget build() => ProviderScope(
     overrides: [
@@ -102,7 +103,7 @@ class AppHarness {
       deepLinkSourceProvider.overrideWithValue(deepLinks),
       // The Live tab never reaches mDNS or the real network interfaces.
       liveSessionDiscoveryProvider.overrideWithValue(liveDiscovery),
-      lanAddressResolverProvider.overrideWithValue(FakeLanAddressResolver()),
+      lanAddressResolverProvider.overrideWithValue(liveResolver),
       screenWakeLockProvider.overrideWithValue(FakeScreenWakeLock()),
       liveDeviceNameProvider.overrideWithValue('Test iPad'),
     ],

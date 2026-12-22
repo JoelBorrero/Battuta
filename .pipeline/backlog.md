@@ -76,8 +76,6 @@ Product / ops:
 - The alerts banner shows for admins of archived organizations.
 
 ## From 007: invites and inbox
-- **Live page overflows below 768 px** (pre-existing, `live_session_page.dart` lines ~160, 201, 307): needs its
-  own fix task; the Live layout test only runs at ≥ 768 px.
 - Join confirmation says "Join this organization?" without the name: needs an RPC that returns the organization
   name (and maybe member count) for a token before joining.
 - A cold-start link may arrive twice (engine route + `app_links`); joining is idempotent, but verify on a device.
@@ -148,11 +146,6 @@ Product / ops:
 - `song_import_modal.dart` still has a `Color(0x222E86DE)` literal; replace with a brand role.
 - Wide windows lost the one-tap import / scan icons (now in the ⋮ menu); show them in the search row at
   ≥ 480 pt if users miss them.
-- Live performance view (song N of M, beat meter, lyric prompter, Previous / Cue / Next) is planned as its
-  own task after the redesign series; it needs new session state (see 019). `LiveSessionPage` today is a
-  static demo with a hard-coded song (`way-maker`). When Live can open a given song / setlist, add the
-  mockups' "Go live" (Song detail, primary in the action bar) and "Start live session" (Setlist detail).
-  Both were left out of 014/015 so no button promises something it can't do.
 
 ## From 015: setlist detail redesign
 - The setlist date stamp shows month / day only (the old chip showed m/d/yyyy). Show the year when it is not
@@ -169,10 +162,6 @@ Product / ops:
 - The footer's "♪" (U+266A) relies on the platform font; consider an inline icon.
 
 ## From 017: stage preferences
-- Chart text size and prefer flats have no Live consumer yet (Live renders no chart); wire them into the Live
-  performance view.
-- `ScreenWakeLock` is not reference-counted: if `/live/:sessionId` is ever pushed over `/live`, popping it
-  releases the lock while Live is still showing. Count holders when that route gets used.
 - Settings sync status card overflows (~13 px) at 320 pt with 160% system text scale (pre-existing).
 - Stage preference reads run one after another; `Future.wait` would load them together.
 
@@ -181,13 +170,7 @@ Product / ops:
   rebuild on app resume) if the app is often left open overnight.
 
 ## From 019: live redesign
-- Cues never light the "· NEXT" chip: `SyncCuePayload` carries only a free-text label ("NEXT: CORO GLORIOSO"),
-  never a section id. Add a section id to the cue payload and match on it.
-- `activeSectionId` / `queuedSectionLabel` are not cleared on disconnect, so a stale chip state shows after End.
-- Active chip matches case-sensitively, queued chip case-insensitively; use one rule.
 - End duplicates "Stop Host Server" / "Disconnect"; keep one when the performance view lands.
-- The Live End test binds a real loopback socket with fixed 100 ms delays; poll for the state (or fake the
-  `LanWebSocketSyncService`) to avoid CI flakiness.
 
 ## From 020: editor and scanner layout
 - Song editor tap-tempo beat dots stay lit while idle (pruning runs only on the next tap), contradicting the
@@ -238,17 +221,12 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   footnote (S).
 
 ## From 022: find and join Live sessions
-- The device name can arrive after Host is tapped (profile loading); `ref.listen` updates the service but
+- (Fix only together with the Android ghost session in "From 026".) The device name can arrive after Host is
+  tapped (profile loading); `ref.listen` updates the service but
   doesn't re-advertise, so the mDNS name / TXT `director` stay stale until the next host start. Re-call
   `advertise` while hosting (`live_sync_provider.dart`).
-- `disconnect()` / `joinAddress()` during an in-flight `startHosting` could leave a server and an
-  advertisement running (hard to reach from the UI). Bump a hosting generation in both.
-- `BonsoirSessionDiscovery.advertise` returns early when stopped during `initialize()` without stopping
-  the already-initialized broadcast.
-- A second concurrent `startHosting` with a different session name returns the first call's result.
 - Widget tests use real loopback sockets (need `runAsync` + pumps to drain close timers); a fake transport
   would make them faster.
-- `ensureHosting` on resume doesn't re-resolve a changed LAN IP (Wi-Fi switched while backgrounded).
 - Old unused l10n keys (`serverRunningOnPort`, `startZeroConfigServer`, `directorHostIp`, `portLabel`,
   `connectionFailed`, `connectAsFollower`, …) are still in the arb files.
 - Automatic discovery fails on Wi-Fi that blocks multicast; Join by address is the fallback until 025.
@@ -259,21 +237,12 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - Next turns primary as soon as the last section is fully visible, a few seconds before the scroll ends.
 - While the reading line ramps down from the top, the second section becomes current after about half of the
   first.
-- Unused `livePerfNextSong`, `triggerTestCue`, `DirectorControlBar` and `emitLookaheadCue`; remove them in 024 when
-  the director's cue controls come back from the real plan.
-- Real-socket LAN widget tests (`tapping a nearby session joins it`, `follower reconnects after the director
-  restarts`) flake under parallel load.
 - Widget tests can't catch device pace bugs (the Ahem font changes heights); re-time on a device after pace changes.
 
 ## From 024: followers perform with the director
 - **Device check pending** (director + second device): the follower view opening on join, landing on the same line
   across screen sizes and fonts, "Director left" and reconnect catch-up, iOS host restart after suspension, wake lock on
   both devices.
-- A song edited while the director's performance page is closed is not resent until "Open performance"
-  (`live_performance_page.dart:77`): watch the plan from something that outlives the page while `performing` is set.
-- `joinAddress` keeps the old `performing` set (`live_sync_provider.dart:293`), so it can reappear and be published on
-  the next host. Clear it when joining.
-- Deleting the setlist being performed leaves its "Now performing" card; call `endPerforming()` when the plan is null.
 - No size cap on the session frame; cap or chunk it if sets grow.
 - A follow page left open after Leave would show a stale "Following" pill (unreachable today).
 - A director dragging the chart while paused sends nothing until the next move.
@@ -308,3 +277,16 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - One song can end up with two score rows, and `getScoreBySongId` then throws. Pick one row.
 - Compare chord lengths too when deciding whether notes still fit, and decide what a transposed preview exports.
 - Then bring Save back, remove the notice, and use stored notation in Song detail, PDF and MIDI.
+
+## From 026: Live session fixes
+- **Device check pending:** real Bonjour / Android NSD; on iOS, start from Setlist detail, lock for a minute, unlock, and
+  see a follower reconnect; the wake lock when opening and closing the performance and follow pages.
+- On Android, `bonsoir` ignores a stop that arrives before the system confirms the registration, so ending right after
+  Host can leave a ghost session until the app closes. Wait for the "started" event before stopping.
+- `beginPerforming` is accepted while a Leave is still closing (`live_sync_provider.dart:583`, unreachable today); return
+  when `_teardowns > 0`, also in the `publish*` methods.
+- A resume during a still-pending host start skips the server check (`live_sync_provider.dart:461`).
+- `BonsoirSessionDiscovery.advertise` has no test on the real class; fake `BonsoirPlatformInterface.instance` (needs
+  `bonsoir_platform_interface` as a dev dependency).
+- The cancellation checks at `lan_websocket_sync_service.dart:200` and `live_sync_provider.dart:437` have no failing test.
+- `live_session_page_test.dart:199`: restore `findsOneWidget` for STANDALONE after the wait.

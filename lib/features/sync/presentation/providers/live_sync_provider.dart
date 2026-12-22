@@ -233,8 +233,13 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
   /// The hosting start in flight; concurrent calls share it.
   Future<bool>? _hosting;
 
-  /// Bumped per join so a superseded attempt cannot touch the state.
-  int _joinGeneration = 0;
+  /// Bumped per join, Leave and new start, so a superseded one cannot touch
+  /// the state.
+  int _sessionGeneration = 0;
+
+  /// Leaves and joins still tearing the old session down; nothing may bring it
+  /// back meanwhile.
+  int _teardowns = 0;
 
   /// How long browsing may find nothing before "No sessions found nearby".
   static const _searchTimeout = Duration(seconds: 5);
@@ -325,29 +330,36 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
   /// hosting. Failures land in [LiveSyncUiState.issue].
   Future<bool> joinAddress(LiveJoinAddress address) async {
     final service = ref.read(liveSyncServiceProvider);
-    final generation = ++_joinGeneration;
-    stopBrowsing();
-    await ref.read(liveSessionDiscoveryProvider).stopAdvertising();
-    if (!ref.mounted || generation != _joinGeneration) return false;
-    service.setSyncMode(LiveSyncMode.follower);
-    state = state.copyWith(
-      mode: LiveSyncMode.follower,
-      clearIssue: true,
-      clearPendingJoin: true,
-      status: LiveSyncStatus.connecting,
-      followingAddress: address,
-      clearServerPort: true,
-      clearJoinAddress: true,
-      followers: const [],
-    );
+    final generation = ++_sessionGeneration;
+    _hosting = null;
+    _teardowns++;
+    try {
+      stopBrowsing();
+      await ref.read(liveSessionDiscoveryProvider).stopAdvertising();
+      if (!ref.mounted || generation != _sessionGeneration) return false;
+      service.setSyncMode(LiveSyncMode.follower);
+      state = state.copyWith(
+        mode: LiveSyncMode.follower,
+        clearIssue: true,
+        clearPendingJoin: true,
+        clearPerforming: true,
+        status: LiveSyncStatus.connecting,
+        followingAddress: address,
+        clearServerPort: true,
+        clearJoinAddress: true,
+        followers: const [],
+      );
+    } finally {
+      _teardowns--;
+    }
     try {
       await service.connect(address.host, address.port);
-      if (!ref.mounted || generation != _joinGeneration) return false;
+      if (!ref.mounted || generation != _sessionGeneration) return false;
       state = state.copyWith(status: service.status);
       return true;
     } on LiveConnectException catch (e) {
       // A newer join owns the state; this failure is history.
-      if (!ref.mounted || generation != _joinGeneration) return false;
+      if (!ref.mounted || generation != _sessionGeneration) return false;
       state = state.copyWith(
         status: service.status,
         clearFollowingAddress: true,
@@ -368,22 +380,40 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
   /// exposes the address followers can type or scan. Returns `false` (with
   /// [LiveSyncUiState.issue] set) when there is no Wi-Fi / hotspot address
   /// or the server cannot start.
-  Future<bool> startHosting({required String sessionName}) {
+  Future<bool> startHosting({required String sessionName}) =>
+      _host(sessionName);
+
+  /// [port] and [fallbackHost] are what a restart keeps: the port its
+  /// followers know, and the address to show when there is none right now.
+  Future<bool> _host(String sessionName, {int? port, String? fallbackHost}) {
     // A second tap (or a resume) while one start runs shares its result.
     final running = _hosting;
     if (running != null) return running;
-    final run = _startHosting(sessionName).whenComplete(() => _hosting = null);
+    final generation = ++_sessionGeneration;
+    late final Future<bool> run;
+    run = _startHosting(sessionName, generation, port, fallbackHost)
+        .whenComplete(() {
+          if (identical(_hosting, run)) _hosting = null;
+        });
     _hosting = run;
     return run;
   }
 
-  Future<bool> _startHosting(String sessionName) async {
+  Future<bool> _startHosting(
+    String sessionName,
+    int generation,
+    int? wantedPort,
+    String? fallbackHost,
+  ) async {
     final service = ref.read(liveSyncServiceProvider);
     if (service is! LanWebSocketSyncService) return false;
+    // Left, joined or started again: this start no longer owns the state.
+    bool superseded() => !ref.mounted || generation != _sessionGeneration;
     state = state.copyWith(clearIssue: true, sessionName: sessionName);
 
-    final address = await ref.read(lanAddressResolverProvider).resolve();
-    if (!ref.mounted) return false;
+    final address =
+        await ref.read(lanAddressResolverProvider).resolve() ?? fallbackHost;
+    if (superseded()) return false;
     if (address == null) {
       state = state.copyWith(issue: LiveConnectIssue.noNetwork);
       return false;
@@ -391,21 +421,26 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
 
     final int port;
     try {
-      port = await service.startDirectorServer();
+      port = await service.startDirectorServer(
+        port: wantedPort ?? liveDefaultPort,
+      );
+    } on LiveHostCancelled {
+      return false;
     } on SocketException {
-      if (!ref.mounted) return false;
+      if (superseded()) return false;
       state = state.copyWith(
         status: service.status,
         issue: LiveConnectIssue.hostFailed,
       );
       return false;
     }
-    if (!ref.mounted) return false;
+    if (superseded()) return false;
     state = state.copyWith(
       status: service.status,
       mode: LiveSyncMode.director,
       serverPort: port,
       joinAddress: LiveJoinAddress(host: address, port: port),
+      clearFollowingAddress: true,
       followers: const [],
     );
     await ref
@@ -418,13 +453,21 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
     return true;
   }
 
-  /// Brings hosting back after the app returns to the foreground (iOS may
-  /// have closed the server while suspended): restarts the server and
-  /// announces it again. Does nothing when the server still answers.
+  /// Checks on a hosted session after the app returns to the foreground: shows
+  /// the current address, and when iOS closed the server while suspended
+  /// restarts it on the same port and announces it again.
   Future<void> ensureHosting() async {
     final address = state.joinAddress;
-    if (_hosting != null) return;
-    if (!state.isDirector || !state.isConnected || address == null) return;
+    if (_teardowns > 0 || _hosting != null) return;
+    if (!state.isHosting || address == null) return;
+    final generation = _sessionGeneration;
+    bool superseded() =>
+        !ref.mounted ||
+        _teardowns > 0 ||
+        generation != _sessionGeneration ||
+        !state.isHosting;
+
+    var answers = true;
     try {
       final probe = await Socket.connect(
         InternetAddress.loopbackIPv4,
@@ -432,11 +475,25 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
         timeout: const Duration(seconds: 1),
       );
       probe.destroy();
-      return;
     } on Object {
-      // Not answering: restart below.
+      answers = false;
     }
-    await startHosting(sessionName: state.sessionName);
+    if (superseded()) return;
+    if (!answers) {
+      await _host(
+        state.sessionName,
+        port: address.port,
+        fallbackHost: address.host,
+      );
+      return;
+    }
+    // The server listens on every interface and the announcement carries no
+    // address, so only what is shown has to change.
+    final current = await ref.read(lanAddressResolverProvider).resolve();
+    if (superseded() || current == null || current == address.host) return;
+    state = state.copyWith(
+      joinAddress: LiveJoinAddress(host: current, port: address.port),
+    );
   }
 
   /// Starts listing nearby sessions.
@@ -483,21 +540,32 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
 
   /// Leaves a followed session or stops hosting.
   Future<void> disconnect() async {
-    final service = ref.read(liveSyncServiceProvider);
-    _joinGeneration++;
-    await ref.read(liveSessionDiscoveryProvider).stopAdvertising();
-    await service.disconnect();
-    if (!ref.mounted) return;
-    state = state.copyWith(
-      status: service.status,
-      clearFollowingAddress: true,
-      clearPendingJoin: true,
-      clearPerforming: true,
-      clearServerPort: true,
-      clearJoinAddress: true,
-      followers: const [],
-      clearIssue: true,
-    );
+    _teardowns++;
+    try {
+      final service = ref.read(liveSyncServiceProvider);
+      final generation = ++_sessionGeneration;
+      _hosting = null;
+      // Cleared before any wait: a join or a start may follow right away and
+      // what it sets must survive this Leave.
+      state = state.copyWith(
+        clearFollowingAddress: true,
+        clearPendingJoin: true,
+        clearPerforming: true,
+        clearServerPort: true,
+        clearJoinAddress: true,
+        followers: const [],
+        clearIssue: true,
+      );
+      // Both at once, so neither can run into what comes after.
+      await Future.wait([
+        service.disconnect(),
+        ref.read(liveSessionDiscoveryProvider).stopAdvertising(),
+      ]);
+      if (!ref.mounted || generation != _sessionGeneration) return;
+      state = state.copyWith(status: service.status);
+    } finally {
+      _teardowns--;
+    }
   }
 
   void clearIssue() {
