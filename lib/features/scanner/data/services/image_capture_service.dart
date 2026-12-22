@@ -5,9 +5,10 @@
 /// and mobile platforms.
 library;
 
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -73,18 +74,13 @@ class DefaultImageCaptureService implements ImageCaptureService {
     Uint8List sourceBytes, {
     BuildContext? context,
   }) async {
-    // Write temporarily to memory/file for cropper
-    // In platforms where ImageCropper operates on file paths:
-    // We create a temporary XFile
-    final tempXFile = XFile.fromData(
-      sourceBytes,
-      mimeType: 'image/jpeg',
-      name: 'temp_staff_snippet.jpg',
-    );
-
+    // The native croppers read from a path, so the image needs a real file.
+    final directory = await Directory.systemTemp.createTemp('battuta_crop');
     try {
+      final source = File('${directory.path}/staff_snippet.jpg');
+      await source.writeAsBytes(sourceBytes);
       final cropped = await _cropper.cropImage(
-        sourcePath: tempXFile.path,
+        sourcePath: source.path,
         uiSettings: [
           AndroidUiSettings(
             toolbarTitle: 'Crop Staff System',
@@ -103,9 +99,17 @@ class DefaultImageCaptureService implements ImageCaptureService {
 
       if (cropped == null) return null;
       return await cropped.readAsBytes();
-    } catch (_) {
-      // Fallback on platforms where native cropper UI is not registered
+    } on MissingPluginException {
+      // Platforms without a native cropper (desktop): keep the whole image.
       return sourceBytes;
+    } on UnimplementedError {
+      return sourceBytes;
+    } finally {
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // A leftover temp file must not lose the cropped image.
+      }
     }
   }
 }

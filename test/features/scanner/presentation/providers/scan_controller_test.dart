@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/scanner/data/services/image_capture_service.dart';
 import 'package:battuta/features/scanner/domain/entities/pitch_only_result.dart';
@@ -9,6 +7,7 @@ import 'package:battuta/features/scanner/presentation/providers/scan_controller.
 import 'package:battuta/features/score/domain/entities/measure.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/section.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
@@ -198,5 +197,19 @@ void main() {
         contains('Network offline. Check your internet connection.'),
       );
     });
+  });
+
+  test('a failed crop keeps the image and says so', () async {
+    when(() => mockCaptureService.cropStaffSnippet(any()))
+        .thenThrow(PlatformException(code: 'crop_failed'));
+    final controller = container.read(scanControllerProvider.notifier)
+      ..setImageBytes(sampleBytes);
+
+    await controller.cropStaffSnippet();
+
+    final state = container.read(scanControllerProvider);
+    expect(state.status, ScanStatus.error);
+    expect(state.errorMessage, 'CROP_ERROR');
+    expect(state.imageBytes, sampleBytes);
   });
 }

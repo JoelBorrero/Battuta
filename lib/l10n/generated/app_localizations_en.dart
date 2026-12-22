@@ -3079,6 +3079,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'Only the owner of a version can move it.';
 
   @override
+  String get backendErrorConflict => 'That already exists.';
+
+  @override
+  String get scanCropFailed => 'Couldn\'t crop the image. Try again.';
+
+  @override
+  String activeOrganizationChanged(String name) {
+    return '$name is now your active organization.';
+  }
+
+  @override
   String get backendErrorSongExists =>
       'A song with that title and artist already exists. Move your version to it instead.';
 

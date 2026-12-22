@@ -58,24 +58,27 @@ void main() {
     ],
   );
 
-  Widget subject(FakeOrganizationRepository repository) => ProviderScope(
-    overrides: signedInOverrides(repository),
-    child: const MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: TeamPage(),
-    ),
-  );
+  Widget subject(FakeOrganizationRepository repository, {Locale? locale}) =>
+      ProviderScope(
+        overrides: signedInOverrides(repository),
+        child: MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const TeamPage(),
+        ),
+      );
 
   Future<void> pump(
     WidgetTester tester,
     FakeOrganizationRepository repository, {
     Size size = const Size(1024, 2048),
+    Locale? locale,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
-    await tester.pumpWidget(subject(repository));
+    await tester.pumpWidget(subject(repository, locale: locale));
     await tester.pumpAndSettle();
   }
 
@@ -290,6 +293,41 @@ void main() {
         expect(repository.calls, contains('addBandMember:band-2:m-raul'));
       },
     );
+
+    for (final (locale, message) in [
+      (
+        'en',
+        'Some changes were saved, but the bands could not be updated. '
+            'That already exists.',
+      ),
+      (
+        'es',
+        'Se guardaron algunos cambios, pero no se pudieron actualizar las '
+            'bandas. Eso ya existe.',
+      ),
+    ]) {
+      testWidgets('a duplicate band after a partial save reads in "$locale"', (
+        tester,
+      ) async {
+        final repository = repo();
+        await pump(tester, repository, locale: Locale(locale));
+
+        await tester.tap(find.byKey(const ValueKey('member_card_m-raul')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('role_chip_drums')));
+        await tester.tap(
+          find.byKey(const ValueKey('member_dialog_group_chip_band-2')),
+        );
+        await tester.pumpAndSettle();
+        repository.failWhen = (call) => call.startsWith('addBandMember')
+            ? backendFailure(BackendErrorCode.conflict)
+            : null;
+        await tester.tap(find.byKey(const ValueKey('save_member_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsOneWidget);
+      });
+    }
 
     testWidgets('offline writes show the offline message and apply nothing', (
       tester,

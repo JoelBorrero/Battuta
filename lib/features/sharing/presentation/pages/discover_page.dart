@@ -74,6 +74,8 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
     final request = ++_request;
     setState(() {
       _loading = true;
+      // A load more still pending belongs to the previous search.
+      _loadingMore = false;
       _error = null;
       _openError = null;
     });
@@ -99,7 +101,10 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
 
   Future<void> _loadMore() async {
     final request = _request;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _error = null;
+    });
     final result = await ref
         .read(songSharingRepositoryProvider)
         .searchPublicVersions(
@@ -210,20 +215,32 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
         separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
           if (index == _results.length) {
-            return Align(
-              child: OutlinedButton(
-                key: const ValueKey('discover_load_more'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(44, 44),
+            return Column(
+              children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      _message(l10n, _error!),
+                      key: const ValueKey('discover_load_more_error'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                OutlinedButton(
+                  key: const ValueKey('discover_load_more'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                  ),
+                  onPressed: _loadingMore ? null : _loadMore,
+                  child: _loadingMore
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(l10n.discoverLoadMore),
                 ),
-                onPressed: _loadingMore ? null : _loadMore,
-                child: _loadingMore
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(l10n.discoverLoadMore),
-              ),
+              ],
             );
           }
           final listing = _results[index];

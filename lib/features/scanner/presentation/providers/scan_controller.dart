@@ -158,8 +158,11 @@ class ScanController extends Notifier<ScanState> {
         state = state.copyWith(status: ScanStatus.idle);
       }
     } catch (_) {
-      // Non-fatal error; keep existing image
-      state = state.copyWith(status: ScanStatus.idle);
+      // The image is kept, so the whole of it can still be analyzed.
+      state = state.copyWith(
+        status: ScanStatus.error,
+        errorMessage: 'CROP_ERROR',
+      );
     }
   }
 

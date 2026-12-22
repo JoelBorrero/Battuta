@@ -6,6 +6,7 @@ import 'package:battuta/features/scanner/presentation/providers/omr_provider.dar
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -202,5 +203,44 @@ void main() {
 
       expect(receivedScore?.title, equals('Amazing Grace'));
     });
+
+    for (final (locale, message) in [
+      ('en', "Couldn't crop the image. Try again."),
+      ('es', 'No se pudo recortar la imagen. Inténtalo de nuevo.'),
+    ]) {
+      testWidgets('a crop error reads in "$locale" at 320 px', (tester) async {
+        tester.view.physicalSize = const Size(320, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              scanControllerProvider.overrideWith(
+                () => FakeScanController(
+                  initialState: ScanState(
+                    status: ScanStatus.error,
+                    imageBytes: kTransparent1x1Png,
+                    errorMessage: 'CROP_ERROR',
+                  ),
+                  captureService: mockCaptureService,
+                  omrRepository: mockOmrRepo,
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              locale: Locale(locale),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const Scaffold(body: ScanFlowModal()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsOneWidget);
+        expect(find.text('CROP_ERROR'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

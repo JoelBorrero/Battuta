@@ -19,22 +19,26 @@ typedef MemberPick = ({String memberId, String instrument});
 /// With [coverFor] (an instrument) it finds cover for that slot: the
 /// instrument is fixed and only available members who play it are listed
 /// at first. Otherwise the administrator also picks the instrument.
+/// [holderId], the member who holds that slot, is never listed.
 Future<MemberPick?> showAssignMemberSheet(
   BuildContext context, {
   required ServiceEvent event,
   String? coverFor,
+  String? holderId,
 }) => showModalBottomSheet<MemberPick>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
-  builder: (_) => _AssignSheet(event: event, coverFor: coverFor),
+  builder: (_) =>
+      _AssignSheet(event: event, coverFor: coverFor, holderId: holderId),
 );
 
 class _AssignSheet extends ConsumerStatefulWidget {
-  const _AssignSheet({required this.event, this.coverFor});
+  const _AssignSheet({required this.event, this.coverFor, this.holderId});
 
   final ServiceEvent event;
   final String? coverFor;
+  final String? holderId;
 
   @override
   ConsumerState<_AssignSheet> createState() => _AssignSheetState();
@@ -86,7 +90,8 @@ class _AssignSheetState extends ConsumerState<_AssignSheet> {
 
     final visible = [
       for (final member in members)
-        if ((!_onlyAvailable || !_isAway(member, absences)) &&
+        if (member.id != widget.holderId &&
+            (!_onlyAvailable || !_isAway(member, absences)) &&
             (!_onlyPlays ||
                 instrument == null ||
                 member.instruments.contains(instrument)))
@@ -257,6 +262,7 @@ Future<void> pickAndReassign(
     context,
     event: event,
     coverFor: assignment.instrument,
+    holderId: assignment.memberId,
   );
   if (pick == null || !context.mounted) return;
   final l10n = AppLocalizations.of(context)!;

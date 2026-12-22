@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
+import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
+import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_setlist_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
@@ -11,11 +16,15 @@ import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart
 import 'package:battuta/features/repertoire/presentation/pages/repertoire_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/org_repertoire_view.dart';
+import 'package:battuta/features/sync/domain/models/cloud_sync_result.dart';
 import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart' hide State;
+import 'package:go_router/go_router.dart';
 
 import '../../../../support/app_harness.dart' show FakeCloudSyncService;
 import '../../../../support/fake_organization_repertoire_repository.dart';
@@ -49,6 +58,29 @@ RepertoireEntry entry(
   ownerDisplayName: owner,
   ownerDeactivated: deactivated,
 );
+
+/// A sync whose [onSync] says what run number [syncs] stores and returns.
+class _ScriptedSync extends FakeCloudSyncService {
+  _ScriptedSync(this.onSync);
+
+  final Future<CloudSyncResult> Function(int run) onSync;
+
+  @override
+  Future<CloudSyncResult> syncAll({String? teamId}) => onSync(++syncs);
+}
+
+/// Songs whose list can be held back, as during a reload.
+class _SlowListSongs extends InMemorySongRepository {
+  _SlowListSongs();
+
+  Completer<void>? gate;
+
+  @override
+  Future<Either<Failure, List<Song>>> getAllSongs() async {
+    await gate?.future;
+    return super.getAllSongs();
+  }
+}
 
 void main() {
   late FakeOrganizationRepository orgs;
@@ -328,6 +360,240 @@ void main() {
         find.byKey(const ValueKey('entry_pending_s-foreign')),
         findsNothing,
       );
+    });
+  });
+
+  group('tapping a version that is not on this device', () {
+    final pulled = song('v1', 'Amazing Grace', owner: 'u-v1');
+    final success = CloudSyncResult.success();
+    CloudSyncResult failure() => CloudSyncResult.failure(error: 'row refused');
+
+    late _SlowListSongs songs;
+
+    Future<_ScriptedSync> pumpRouted(
+      WidgetTester tester,
+      Future<CloudSyncResult> Function(int run) onSync, {
+      Locale? locale,
+      double width = 1024,
+    }) async {
+      tester.view.physicalSize = Size(width, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      final sync = _ScriptedSync(onSync);
+      final router = GoRouter(
+        routes: [
+          GoRoute(path: '/', builder: (_, _) => const RepertoirePage()),
+          GoRoute(path: '/other', builder: (_, _) => const Scaffold()),
+          GoRoute(
+            path: '/repertoire/:songId',
+            builder: (_, state) => Scaffold(
+              body: Text('viewer:${state.pathParameters['songId']}'),
+            ),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...signedInOverrides(
+              orgs,
+              repertoire: repertoire,
+              fixedSetlists: false,
+            ),
+            songRepositoryProvider.overrideWithValue(songs),
+            setlistRepositoryProvider.overrideWithValue(setlists),
+            cloudSyncServiceProvider.overrideWithValue(sync),
+          ],
+          child: MaterialApp.router(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await selectOrg(tester, 'org-1');
+      return sync;
+    }
+
+    Future<void> tapEntry(WidgetTester tester) async {
+      await tester.tap(find.text('Amazing Grace'));
+      await tester.pumpAndSettle();
+    }
+
+    setUp(() => songs = _SlowListSongs());
+
+    testWidgets('opens it when the sync stored it but reported an error', (
+      tester,
+    ) async {
+      await pumpRouted(tester, (_) async {
+        await songs.saveSong(pulled);
+        return failure();
+      });
+
+      await tapEntry(tester);
+
+      expect(find.text('viewer:v1'), findsOneWidget);
+    });
+
+    testWidgets('opens it while the list is still reloading', (tester) async {
+      await pumpRouted(tester, (_) async {
+        await songs.saveSong(pulled);
+        songs.gate = Completer<void>();
+        return CloudSyncResult.success(pulledCount: 1);
+      });
+      addTearDown(() => songs.gate?.complete());
+
+      await tester.tap(find.text('Amazing Grace'));
+      // The list never comes back, so its spinner never settles.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(find.text('viewer:v1'), findsOneWidget);
+    });
+
+    testWidgets('says it is gone when a sync succeeds without it', (
+      tester,
+    ) async {
+      final sync = await pumpRouted(tester, (_) async => success);
+
+      await tapEntry(tester);
+
+      expect(find.text('That version is no longer available.'), findsOneWidget);
+      expect(find.text('viewer:v1'), findsNothing);
+      expect(sync.syncs, 1);
+    });
+
+    for (final (name, first) in [('succeeds', success), ('fails', failure())]) {
+      testWidgets('runs once more when the sync it joined $name without it', (
+        tester,
+      ) async {
+        final running = Completer<CloudSyncResult>();
+        final sync = await pumpRouted(tester, (run) async {
+          if (run == 1) return running.future;
+          await songs.saveSong(pulled);
+          return success;
+        });
+        unawaited(
+          container(tester).read(cloudSyncProvider.notifier).triggerSync(),
+        );
+        await tester.pump();
+
+        await tester.tap(find.text('Amazing Grace'));
+        await tester.pump();
+        running.complete(first);
+        await tester.pumpAndSettle();
+
+        expect(sync.syncs, 2);
+        expect(find.text('viewer:v1'), findsOneWidget);
+      });
+    }
+
+    testWidgets('does not run again when the joined sync ended offline', (
+      tester,
+    ) async {
+      final running = Completer<CloudSyncResult>();
+      final sync = await pumpRouted(tester, (_) => running.future);
+      unawaited(
+        container(tester).read(cloudSyncProvider.notifier).triggerSync(),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Amazing Grace'));
+      await tester.pump();
+      running.complete(CloudSyncResult.offline());
+      await tester.pumpAndSettle();
+
+      expect(sync.syncs, 1);
+      expect(find.textContaining("You're offline"), findsOneWidget);
+    });
+
+    testWidgets('a failed sync says something went wrong', (tester) async {
+      await pumpRouted(tester, (_) async => failure());
+
+      await tapEntry(tester);
+
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsOneWidget,
+      );
+    });
+
+    for (final (locale, message) in [
+      ('en', "You're offline. Connect to the internet and try again."),
+      ('es', null),
+    ]) {
+      testWidgets('offline says so in "$locale" at 320 px', (tester) async {
+        await pumpRouted(
+          tester,
+          (_) async => CloudSyncResult.offline(),
+          locale: Locale(locale),
+          width: 320,
+        );
+
+        await tapEntry(tester);
+
+        final l10n = AppLocalizations.of(
+          tester.element(find.byType(RepertoirePage)),
+        )!;
+        expect(find.text(message ?? l10n.backendErrorOffline), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('closing the page during the sync does no harm', (
+      tester,
+    ) async {
+      final running = Completer<CloudSyncResult>();
+      await pumpRouted(tester, (_) => running.future);
+      await tester.tap(find.text('Amazing Grace'));
+      await tester.pump();
+
+      GoRouter.of(tester.element(find.byType(RepertoirePage))).go('/other');
+      await tester.pumpAndSettle();
+      expect(find.byType(RepertoirePage), findsNothing);
+      running.complete(success);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('viewer:'), findsNothing);
+    });
+
+    testWidgets('signed out it asks to sign in, without a sync', (
+      tester,
+    ) async {
+      final sync = _ScriptedSync((_) async => CloudSyncResult.offline());
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentAccountIdProvider.overrideWithValue(null),
+            organizationRepertoireRepositoryProvider.overrideWithValue(
+              repertoire,
+            ),
+            songRepositoryProvider.overrideWithValue(songs),
+            cloudSyncServiceProvider.overrideWithValue(sync),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: [
+                  OrgRepertoireView(organization: org('org-1', 'Grace Church')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tapEntry(tester);
+
+      expect(find.text('Sign in to do this.'), findsOneWidget);
+      expect(sync.syncs, 0);
     });
   });
 

@@ -4,6 +4,8 @@
 /// leave, archive) stay one tap away behind the gear.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/core/errors/failures.dart';
@@ -36,10 +38,46 @@ class OrganizationProfilePage extends ConsumerWidget {
   final String organizationId;
 
   /// Makes this organization the active one, which the invite and bands
-  /// sheets work on.
-  Future<void> _activate(WidgetRef ref) => ref
-      .read(activeOrganizationSelectionProvider.notifier)
-      .select(organizationId);
+  /// sheets and the Team page work on. Returns whether that changed the
+  /// active organization, or `null`, changing nothing, if the page was left
+  /// meanwhile.
+  Future<bool?> _activate(BuildContext context, WidgetRef ref) async {
+    final selection = ref.read(activeOrganizationSelectionProvider.notifier);
+    // Before it loads, the active organization is only a fallback.
+    await selection.savedChoice;
+    if (!context.mounted) return null;
+    final before = ref.read(activeOrganizationIdProvider);
+    unawaited(selection.select(organizationId));
+    return before != ref.read(activeOrganizationIdProvider);
+  }
+
+  /// Says that [organization] is now the active one. Returned before the
+  /// action, as the page may be gone by the time it is called.
+  VoidCallback _announcer(BuildContext context, Organization organization) {
+    final messenger = ScaffoldMessenger.of(context);
+    final message = AppLocalizations.of(context)!
+        .activeOrganizationChanged(organization.name);
+    return () {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
+    };
+  }
+
+  /// Opens one of the sheets of the active organization. The message comes
+  /// once it closes, as the sheet would hide it.
+  Future<void> _openSheet(
+    BuildContext context,
+    WidgetRef ref,
+    Organization organization,
+    Future<void> Function(BuildContext) show,
+  ) async {
+    final announce = _announcer(context, organization);
+    final changed = await _activate(context, ref);
+    if (changed == null || !context.mounted) return;
+    await show(context);
+    if (changed) announce();
+  }
 
   Future<void> _changeLogo(
     BuildContext context,
@@ -92,10 +130,18 @@ class OrganizationProfilePage extends ConsumerWidget {
     );
   }
 
-  void _openTeam(BuildContext context, WidgetRef ref, TeamTab tab) {
-    _activate(ref);
+  Future<void> _openTeam(
+    BuildContext context,
+    WidgetRef ref,
+    Organization organization,
+    TeamTab tab,
+  ) async {
+    final announce = _announcer(context, organization);
+    final changed = await _activate(context, ref);
+    if (changed == null || !context.mounted) return;
     ref.read(teamTabRequestProvider.notifier).request(tab);
     context.go(AppRoutes.team);
+    if (changed) announce();
   }
 
   @override
@@ -167,27 +213,24 @@ class OrganizationProfilePage extends ConsumerWidget {
                 bandCount: bands?.length,
                 songCount: songCount,
                 onChangeLogo: () => _changeLogo(context, ref, organization),
-                onInvite: () async {
-                  await _activate(ref);
-                  if (context.mounted) await showInviteSheet(context);
-                },
+                onInvite: () =>
+                    _openSheet(context, ref, organization, showInviteSheet),
                 onEdit: () => _edit(context, organization),
               ),
               _SectionHeader(
                 title: l10n.bandsLabel,
                 actionLabel: isAdmin ? l10n.organizationManageAction : null,
                 actionKey: const ValueKey('org_profile_manage_bands'),
-                onAction: () async {
-                  await _activate(ref);
-                  if (context.mounted) await showBandsSheet(context);
-                },
+                onAction: () =>
+                    _openSheet(context, ref, organization, showBandsSheet),
               ),
               _BandChips(bands: bands ?? const []),
               _SectionHeader(
                 title: l10n.organizationMembersHeading,
                 actionLabel: l10n.organizationSeeAll(activeMembers.length),
                 actionKey: const ValueKey('org_profile_see_all'),
-                onAction: () => _openTeam(context, ref, TeamTab.roster),
+                onAction: () =>
+                    _openTeam(context, ref, organization, TeamTab.roster),
               ),
               _MembersPreview(members: members ?? const []),
               Padding(
@@ -201,7 +244,8 @@ class OrganizationProfilePage extends ConsumerWidget {
               _NextUpCard(
                 service: nextService,
                 bands: bands ?? const [],
-                onTap: () => _openTeam(context, ref, TeamTab.calendar),
+                onTap: () =>
+                    _openTeam(context, ref, organization, TeamTab.calendar),
               ),
             ],
           ),

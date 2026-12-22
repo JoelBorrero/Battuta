@@ -19,6 +19,7 @@ import 'package:battuta/features/sync/presentation/providers/live_sync_provider.
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart' show Fake;
 
 import 'device_prefs_fakes.dart';
@@ -74,13 +75,20 @@ class AppHarness {
     FakeAuthRepository? auth,
     MemoryStorage? entryStorage,
     FakeOrganizationRepository? organizations,
-  }) : auth = auth ?? FakeAuthRepository(),
+    MemoryStorage? activeOrganizationStorage,
+    this.overrides = const [],
+  }) : activeOrganizationStorage = activeOrganizationStorage ?? MemoryStorage(),
+       auth = auth ?? FakeAuthRepository(),
        entryStorage = entryStorage ?? MemoryStorage(),
        organizations = organizations ?? FakeOrganizationRepository(),
        db = AppDatabase(NativeDatabase.memory());
 
   final FakeAuthRepository auth;
   final MemoryStorage entryStorage;
+  final MemoryStorage activeOrganizationStorage;
+
+  /// Extra overrides of one test.
+  final List<Override> overrides;
   final FakeOrganizationRepository organizations;
   final AppDatabase db;
   final coordinator = FakeCoordinator();
@@ -93,7 +101,9 @@ class AppHarness {
     overrides: [
       authRepositoryProvider.overrideWithValue(auth),
       appEntryStorageProvider.overrideWithValue(entryStorage),
-      activeOrganizationStorageProvider.overrideWithValue(MemoryStorage()),
+      activeOrganizationStorageProvider.overrideWithValue(
+        activeOrganizationStorage,
+      ),
       localeStorageProvider.overrideWithValue(MemoryStorage()),
       apiKeyStorageProvider.overrideWithValue(MemoryStorage()),
       appDatabaseProvider.overrideWithValue(db),
@@ -106,6 +116,7 @@ class AppHarness {
       lanAddressResolverProvider.overrideWithValue(liveResolver),
       screenWakeLockProvider.overrideWithValue(FakeScreenWakeLock()),
       liveDeviceNameProvider.overrideWithValue('Test iPad'),
+      ...overrides,
     ],
     child: const BattutaApp(),
   );

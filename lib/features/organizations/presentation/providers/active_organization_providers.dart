@@ -35,11 +35,14 @@ final myOrganizationsProvider = StreamProvider<List<Organization>>((ref) {
 
 /// The organization id picked by this account (persisted), if any.
 class ActiveOrganizationSelection extends Notifier<String?> {
+  /// Completes once the saved choice of this account has been applied.
+  Future<void> get savedChoice => _savedChoice;
+  Future<void> _savedChoice = Future.value();
+
   @override
   String? build() {
     final accountId = ref.watch(currentAccountIdProvider);
-    if (accountId == null) return null;
-    _load(accountId);
+    _savedChoice = accountId == null ? Future.value() : _load(accountId);
     return null;
   }
 

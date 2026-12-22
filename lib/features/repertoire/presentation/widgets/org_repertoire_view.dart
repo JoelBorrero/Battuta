@@ -11,6 +11,7 @@ import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
+import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
@@ -73,23 +74,68 @@ class OrgRepertoireView extends ConsumerWidget {
     );
   }
 
-  /// Opens the version if it is on this device; otherwise pulls it first.
+  /// Opens the version if it is on this device; otherwise pulls it first, and
+  /// says why when that does not bring it.
   Future<void> _open(
     BuildContext context,
     WidgetRef ref,
     RepertoireEntry entry,
   ) async {
-    bool isLocal() =>
+    final listed =
         ref
             .read(repertoireProvider)
             .value
             ?.any((song) => song.id == entry.versionId) ??
         false;
-    if (!isLocal()) {
-      await ref.read(cloudSyncProvider.notifier).triggerSync();
-      if (!context.mounted || !isLocal()) return;
-    }
+    if (!listed && !await _pull(context, ref, entry.versionId)) return;
+    if (!context.mounted) return;
     unawaited(context.push(AppRoutes.songDetail(entry.versionId)));
+  }
+
+  /// Syncs until [versionId] is stored. Returns whether it can be opened.
+  Future<bool> _pull(
+    BuildContext context,
+    WidgetRef ref,
+    String versionId,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String message) =>
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+
+    // A sync without an account only reports "offline".
+    if (ref.read(currentAccountIdProvider) == null) {
+      say(l10n.backendErrorNotSignedIn);
+      return false;
+    }
+    final sync = ref.read(cloudSyncProvider.notifier);
+    final songs = ref.read(songRepositoryProvider);
+    // Asked of the repository: the list may still be reloading, and a sync
+    // that failed on another row never reloads it.
+    Future<bool> stored() async =>
+        (await songs.getSongById(versionId)).isRight();
+
+    final joined = ref.read(cloudSyncProvider).isSyncing;
+    var result = await sync.triggerSync();
+    var found = await stored();
+    // The joined sync may have started before the version was added.
+    if (!found && joined && !result.isOffline && context.mounted) {
+      result = await sync.triggerSync();
+      found = await stored();
+    }
+    if (!context.mounted) return false;
+    if (found) {
+      ref.invalidate(repertoireProvider);
+      return true;
+    }
+    say(
+      result.isOffline
+          ? l10n.backendErrorOffline
+          : result.isSuccess
+          ? l10n.backendErrorVersionNotFound
+          : l10n.backendErrorGeneric,
+    );
+    return false;
   }
 
   @override

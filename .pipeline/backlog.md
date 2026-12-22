@@ -28,8 +28,6 @@ Product / ops:
 
 ## From 003: org data layer
 - Realtime arrays (e.g. `instruments`) have no integration test.
-- Leaving an organization during an in-flight refresh of it can re-insert its members/events as orphans
-  until the next refresh (`removeScope` is not tracked as a touch).
 - A full A→B→A account round trip within one refresh can store B-token data under A.
 - A row touched during a fetch and then deleted on the server with a missed delete event stays cached until
   the next refresh; the touched map grows if fetches always overlap.
@@ -64,16 +62,11 @@ Product / ops:
   (no realistic ordering found).
 
 ## From 006: calendar
-- Every 23505 maps to `BackendErrorCode.conflict`: cloud sync then says "Sync failed: conflict", and assigning
-  the same member twice to one instrument shows a generic message. Add a dedicated string and include the
-  server message in the sync description.
 - DST tests depend on the host time zone (a UTC CI would not catch a regression): run the team tests with
   `TZ=America/New_York` and `TZ=Europe/Madrid` in CI.
 - Bi-weekly and monthly cadences need an anchor date on `recurring_schedules`.
 - A schedule with `pattern = 'none'` would project a daily phantom occurrence.
-- "Find cover" lets you re-pick the member who declined (no-op).
 - Alert dismissal ids repeat if the same member declines the same assignment again.
-- The alerts banner shows for admins of archived organizations.
 
 ## From 007: invites and inbox
 - Join confirmation says "Join this organization?" without the name: needs an RPC that returns the organization
@@ -91,14 +84,11 @@ Product / ops:
 - No realtime for `organization_repertoire` (not in the realtime publication; needs a migration). The cache
   refreshes on first watch, sign-in/resync and after the admin's own add/remove.
 - The repertoire scope (My library / organization) is not persisted across restarts.
-- A repertoire version that can never be pulled (made private) keeps "Available after the next sync" and each
-  tap runs a futile sync.
 - Candidate search uses `id.in.(...)` with every version shared to the org (~200 shares approach URL limits;
   `version_shares` select capped at 1000 rows) and reads all pages eagerly: move to an RPC or view.
 
 ## From 009: song sharing
 - `PracticePlayerBar` overflows by 25 px at 320 px (`practice_player_bar.dart:151`, pre-existing).
-- Discover swallows a load-more failure when results already exist.
 - Hard-coded English "(copy)" fallback label in `song_sharing_repository_impl.dart:146` (UI never reaches it).
 - The "Owned by" banner says "another user" for versions opened from Discover (no owner name cached).
 - A public version opened from Discover is removed by the next sync unless it is in reach (repertoire/setlists).
@@ -128,16 +118,11 @@ Product / ops:
 - A session whose user no longer exists (e.g. after `supabase db reset`) stays "signed in": the profile says
   "connect to the internet" instead of signing out. Treat a missing profile for a signed-in user as signed out.
 - "Versions" on My profile counts local-mode songs too, so a brand-new account shows the device's songs.
-- Scanner crop never runs: `cropStaffSnippet` passes `XFile.fromData(...).path` (not a real file), so the
-  cropper throws and the blanket catch returns the original bytes. Write the bytes to a temp file first.
-- Invite / Manage / See all / Next up on a non-active organization silently switch the active organization;
-  pass the organization id to those sheets, or tell the user with a snackbar.
 - A deactivated user's old photo object stays in Storage (unlinked, unguessable path); needs a server-side
   cleanup job (with the email scrub from 002).
 - The logo folder check accepts any uuid text form (uppercase, braced), only under the admin's own
   organization.
 - "Upcoming" counts only the active organization while the other tiles count across organizations.
-- A member demoted while the logo sheet is open sees the generic permission message, not "not admin".
 
 ## From 013: repertoire redesign
 - The Repertoire ⋮ menu labels are hard-coded English ('More options', 'Import Song / Leadsheet',
@@ -292,3 +277,16 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   pointer is down.
 - A resize during a decelerating fling keeps the pixels, not the place (about one line); followers stay consistent.
 - No test covers keeping the place after Next or after a drift correction, followed by a resize.
+
+## From 029: smaller silent failures
+- **Device check pending:** Scan → Staff Snippet → crop on iOS and Android (opens, cancel keeps the picture, the result
+  replaces the preview); the organization buttons with the real Keychain / Keystore.
+- Tapping a missing repertoire entry twice opens it twice (`org_repertoire_view.dart:79-93`). Ignore taps while a pull is
+  running, and push only if the page is still on top.
+- If the saved organization choice is slow or never loads, Invite / Manage / See all / Next up do nothing, and then can
+  stack two sheets (`organization_profile_page.dart:47`). Add a 2 s timeout and ignore a second tap.
+- The cropper's own output copy of the photo stays in the app's temporary folder (`image_capture_service.dart:100`); delete
+  it after reading.
+- A crop error is titled "Recognition Error"; the Android crop screen has an English title and an off-brand toolbar.
+- "Crop System" does nothing on desktop; hide it there or add a cropper.
+- The "my absences" header overflows by 7.5 px at 320 px in Spanish (`my_calendar_sections.dart:197`, older).

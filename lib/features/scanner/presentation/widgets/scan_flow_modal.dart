@@ -426,6 +426,9 @@ class ScanFlowModal extends ConsumerWidget {
   }
 
   String _localizeErrorMessage(String raw, AppLocalizations? l10n) {
+    if (raw == 'CROP_ERROR') {
+      return l10n?.scanCropFailed ?? "Couldn't crop the image. Try again.";
+    }
     if (raw.contains('NETWORK_ERROR') ||
         raw.contains('SocketException') ||
         raw.contains('Failed host lookup') ||

@@ -77,6 +77,7 @@ void main() {
     Size size = const Size(1024, 2400),
     String? band,
     DateTime Function()? clock,
+    Locale? locale,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -91,10 +92,11 @@ void main() {
             )..addAll([
               if (clock != null) calendarClockProvider.overrideWithValue(clock),
             ]),
-        child: const MaterialApp(
+        child: MaterialApp(
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: TeamPage(),
+          home: const TeamPage(),
         ),
       ),
     );
@@ -104,7 +106,13 @@ void main() {
           .read(activeBandIdProvider.notifier)
           .select(band);
     }
-    await tester.tap(find.textContaining('Band Calendar'));
+    await tester.tap(
+      find.textContaining(
+        locale == null
+            ? 'Band Calendar'
+            : lookupAppLocalizations(locale).bandCalendarTab,
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -391,10 +399,12 @@ void main() {
       ); // bell badge
 
       await tapKey(tester, 'alert_cover_as-1');
-      // Available members who play the instrument: Ana is away, Maria plays keys.
+      // Available members who play the instrument: Ana is away, Maria plays
+      // keys, and Raul is the one who declined.
       expect(key('member_option_m-ana'), findsNothing);
       expect(key('member_option_m-me'), findsNothing);
-      expect(key('member_option_m-raul'), findsOneWidget);
+      expect(key('member_option_m-raul'), findsNothing);
+      expect(find.text('No members match.'), findsOneWidget);
       await tester.tap(key('assign_filter_plays'));
       await tester.pumpAndSettle();
       expect(key('member_option_m-me'), findsOneWidget);
@@ -402,6 +412,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(key('member_option_m-ana'), findsOneWidget);
       expect(find.text('Away that day'), findsOneWidget);
+      // Both filters off: still not the member who holds the slot.
+      expect(key('member_option_m-raul'), findsNothing);
       await tester.tap(key('assign_filter_available'));
       await tester.pumpAndSettle();
 
@@ -411,6 +423,31 @@ void main() {
       expect(schedules.calls.last, 'reassign:as-1:m-me');
       expect(key('schedule_alerts_banner'), findsNothing);
     });
+
+    for (final (locale, message) in [
+      ('en', 'That already exists.'),
+      ('es', 'Eso ya existe.'),
+    ]) {
+      testWidgets('assigning a duplicate says so in "$locale"', (tester) async {
+        final schedules = FakeScheduleRepository(
+          events: [rehearsal()],
+          assignments: [assignment()],
+        );
+        await pump(
+          tester,
+          schedules: schedules,
+          size: const Size(375, 2400),
+          locale: Locale(locale),
+        );
+
+        await tapKey(tester, 'assign_musician_btn_evt-1');
+        schedules.nextFailure = BackendErrorCode.conflict.failure();
+        await tapKey(tester, 'member_option_m-raul');
+
+        expect(find.text(message), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('an assigned member who is away raises an alert', (
       tester,

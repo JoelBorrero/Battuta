@@ -5412,6 +5412,24 @@ abstract class AppLocalizations {
   /// **'Only the owner of a version can move it.'**
   String get backendErrorNotVersionOwner;
 
+  /// A unique constraint refused the change; also shown after a partial save
+  ///
+  /// In en, this message translates to:
+  /// **'That already exists.'**
+  String get backendErrorConflict;
+
+  /// The image cropper failed; the image is kept
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'\'t crop the image. Try again.'**
+  String get scanCropFailed;
+
+  /// An action on another organization made it the active one
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is now your active organization.'**
+  String activeOrganizationChanged(String name);
+
   /// backendErrorSongExists
   ///
   /// In en, this message translates to:
