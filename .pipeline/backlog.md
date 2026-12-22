@@ -227,16 +227,9 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   `advertise` while hosting (`live_sync_provider.dart`).
 - Widget tests use real loopback sockets (need `runAsync` + pumps to drain close timers); a fake transport
   would make them faster.
-- Old unused l10n keys (`serverRunningOnPort`, `startZeroConfigServer`, `directorHostIp`, `portLabel`,
-  `connectionFailed`, `connectAsFollower`, …) are still in the arb files.
 - Automatic discovery fails on Wi-Fi that blocks multicast; Join by address is the fallback until 025.
 
 ## From 023: perform a whole setlist
-- Rotating or resizing mid-song jumps back to the top of the current section (up to one section is replayed);
-  keep the offset within the section instead.
-- Next turns primary as soon as the last section is fully visible, a few seconds before the scroll ends.
-- While the reading line ramps down from the top, the second section becomes current after about half of the
-  first.
 - Widget tests can't catch device pace bugs (the Ahem font changes heights); re-time on a device after pace changes.
 
 ## From 024: followers perform with the director
@@ -245,7 +238,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   both devices.
 - No size cap on the session frame; cap or chunk it if sets grow.
 - A follow page left open after Leave would show a stale "Following" pill (unreachable today).
-- A director dragging the chart while paused sends nothing until the next move.
 - `device_preferences_test` "a late load never overwrites a choice made while loading" and `team_page_test` (roster)
   each failed once in a full run and passed alone: timing flakes.
 
@@ -290,3 +282,13 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   `bonsoir_platform_interface` as a dev dependency).
 - The cancellation checks at `lan_websocket_sync_service.dart:200` and `live_sync_provider.dart:437` have no failing test.
 - `live_session_page_test.dart:199`: restore `findsOneWidget` for STANDALONE after the wait.
+
+## From 030: Live chart position
+- **Device check pending:** rotate an iPad mid-song (playing, paused, mid-fling); narrow a macOS window mid-song; a follower
+  watching a director who scrolls with a wheel.
+- Clicking the scrollbar track is not tracked, so a later resize jumps back to the previous place
+  (`performance_chart.dart:238-258, 360-383`). Track it, or keep nothing after such a move.
+- A resize while a finger holds a caught fling drops that touch (`performance_chart.dart:241`); skip the restore while a
+  pointer is down.
+- A resize during a decelerating fling keeps the pixels, not the place (about one line); followers stay consistent.
+- No test covers keeping the place after Next or after a drift correction, followed by a resize.

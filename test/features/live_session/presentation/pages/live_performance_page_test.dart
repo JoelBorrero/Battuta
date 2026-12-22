@@ -3,6 +3,7 @@ import 'package:battuta/core/platform/screen_wake_lock.dart';
 import 'package:battuta/core/services/device_preferences_storage.dart';
 import 'package:battuta/features/live_session/presentation/pages/live_performance_page.dart';
 import 'package:battuta/features/live_session/presentation/providers/performance_controller.dart';
+import 'package:battuta/features/live_session/presentation/widgets/performance_chart.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_setlist_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
@@ -18,6 +19,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../../support/chart_place.dart';
 import '../../../../support/device_prefs_fakes.dart';
 import '../../../../support/memory_storage.dart';
 
@@ -636,6 +638,222 @@ void main() {
 
       expect(state().cueIndex, 3);
       expect(offset(tester), greaterThan(300));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the chart keeps its place through a resize', () {
+    final long = Song(
+      id: 'long',
+      title: 'Long lines',
+      artist: 'Artist',
+      key: 'E',
+      tempo: 120,
+      sections: [
+        for (var i = 0; i < 4; i++)
+          SongSection(
+            id: 'long-$i',
+            name: 'Part $i',
+            orderIndex: i,
+            lyrics: wrappingLyrics('Part $i', 6),
+          ),
+      ],
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+    PerformanceController controller() =>
+        container.read(performanceControllerProvider.notifier);
+
+    Future<void> pumpLong(WidgetTester tester, Size size) async {
+      await container.read(songRepositoryProvider).saveSong(long);
+      await pumpPage(tester, songId: 'long', size: size);
+    }
+
+    /// Stops in the middle of section [cue], paused.
+    Future<(int, double)> restInside(WidgetTester tester, int cue) async {
+      controller().jumpToCue(cue);
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const ValueKey('performance_chart_scroll')),
+        const Offset(0, -120),
+      );
+      await tester.pumpAndSettle();
+      final place = placeOnScreen(tester);
+      expect(place.$1, cue);
+      expect(place.$2, inExclusiveRange(0.03, 0.9));
+      return place;
+    }
+
+    void expectPlace(WidgetTester tester, (int, double) place) {
+      final now = placeOnScreen(tester);
+      expect(now.$1, place.$1, reason: 'section');
+      expect(now.$2, closeTo(place.$2, 0.002), reason: 'place in it');
+    }
+
+    testWidgets('a rotation, while it plays on', (tester) async {
+      storage = MemoryStorage({StagePreferencesKeys.barsPerLine: '1'});
+      container = makeContainer();
+      await pumpLong(tester, const Size(820, 1180));
+      controller().setSpeed(2.0);
+      await tester.tap(find.byKey(const ValueKey('perf_play')));
+      await tester.pump();
+      for (var i = 0; i < 400; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        final now = placeOnScreen(tester);
+        if (now.$1 == 1 && now.$2 > 0.4) break;
+      }
+      final place = placeOnScreen(tester);
+      expect(place.$1, 1);
+      expect(place.$2, greaterThan(0.4));
+
+      for (final size in const [Size(1180, 820), Size(820, 1180)]) {
+        await resizeTo(tester, size.width, size.height);
+        expectPlace(tester, place);
+        expect(state().cueIndex, 1);
+        expect(state().isScrolling, isTrue);
+      }
+      final before = chartPosition(tester).pixels;
+      await play(tester, 1);
+      expect(chartPosition(tester).pixels, greaterThan(before));
+      await tester.tap(find.byKey(const ValueKey('perf_play')));
+      await tester.pump();
+    });
+
+    testWidgets('a change of height alone', (tester) async {
+      await pumpLong(tester, const Size(700, 1100));
+      final place = await restInside(tester, 1);
+
+      await resizeTo(tester, 700, 600);
+      await tester.pumpAndSettle();
+      expectPlace(tester, place);
+      expect(state().cueIndex, 1);
+    });
+
+    testWidgets('a change of width alone, as lines wrap', (tester) async {
+      await pumpLong(tester, const Size(700, 800));
+      final place = await restInside(tester, 2);
+      final height = sectionHeight(tester, 0);
+
+      await resizeTo(tester, 330, 800);
+      await tester.pumpAndSettle();
+      expect(sectionHeight(tester, 0), greaterThan(height * 1.3));
+      expectPlace(tester, place);
+      expect(state().cueIndex, 2);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a change of width alone across 840 pt', (tester) async {
+      await pumpLong(tester, const Size(1000, 800));
+      final place = await restInside(tester, 2);
+      final height = sectionHeight(tester, 0);
+      expect(find.byKey(const ValueKey('perf_outline')), findsOneWidget);
+      final chart = tester.state(find.byType(PerformanceChart));
+
+      for (final width in [800.0, 1000.0]) {
+        await resizeTo(tester, width, 800);
+        await tester.pumpAndSettle();
+        expectPlace(tester, place);
+        expect(tester.state(find.byType(PerformanceChart)), same(chart));
+        if (width == 800) {
+          expect(find.byKey(const ValueKey('perf_outline')), findsNothing);
+          expect(sectionHeight(tester, 0), isNot(height));
+        }
+      }
+    });
+
+    testWidgets('ten small changes of width do not drift', (tester) async {
+      await pumpLong(tester, const Size(700, 800));
+      final place = await restInside(tester, 2);
+
+      for (var i = 1; i <= 10; i++) {
+        await resizeTo(tester, 700 - i * 31.0, 800);
+      }
+      for (var i = 9; i >= 0; i--) {
+        await resizeTo(tester, 700 - i * 31.0, 800);
+      }
+      await tester.pumpAndSettle();
+      expectPlace(tester, place);
+    });
+
+    testWidgets('before the first scroll it stays at the top', (tester) async {
+      await pumpLong(tester, const Size(700, 800));
+      await resizeTo(tester, 330, 600);
+      await tester.pumpAndSettle();
+      expect(chartPosition(tester).pixels, 0);
+      expect(state().cueIndex, 0);
+    });
+
+    testWidgets('during a section animation it lands on that section', (
+      tester,
+    ) async {
+      await pumpLong(tester, const Size(700, 800));
+      await restInside(tester, 0);
+      controller().jumpToCue(2);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(placeOnScreen(tester).$1, lessThan(2));
+
+      await resizeTo(tester, 330, 800);
+      await tester.pumpAndSettle();
+      final now = placeOnScreen(tester);
+      expect(now.$1, 2);
+      expect(now.$2, lessThan(0.02));
+      expect(state().cueIndex, 2);
+    });
+
+    testWidgets('near the end, where the offset is clamped', (tester) async {
+      await pumpLong(tester, const Size(330, 800));
+      controller().jumpToCue(3);
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const ValueKey('performance_chart_scroll')),
+        const Offset(0, -5000),
+      );
+      await tester.pumpAndSettle();
+
+      await resizeTo(tester, 800, 500);
+      await tester.pumpAndSettle();
+      final position = chartPosition(tester);
+      expect(position.pixels, lessThanOrEqualTo(position.maxScrollExtent));
+      expect(placeOnScreen(tester).$1, 3);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('in the middle of a fling', (tester) async {
+      await pumpLong(tester, const Size(330, 800));
+      await restInside(tester, 2);
+      await tester.fling(
+        find.byKey(const ValueKey('performance_chart_scroll')),
+        const Offset(0, -200),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await resizeTo(tester, 1180, 400);
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(state().cueIndex, placeOnScreen(tester).$1);
+    });
+
+    testWidgets('a song without sections and a missing song', (tester) async {
+      await container
+          .read(songRepositoryProvider)
+          .saveSong(songOf('bare', 'Bare song'));
+      await pumpPage(tester, songId: 'bare', size: const Size(700, 800));
+      await resizeTo(tester, 1000, 600);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      container = makeContainer();
+      await pumpPage(tester, size: const Size(700, 800));
+      controller().jumpToCue(0, songIndex: 2);
+      await tester.pumpAndSettle();
+      await resizeTo(tester, 1000, 600);
+      await tester.pumpAndSettle();
+      expect(find.text('Not on this device'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

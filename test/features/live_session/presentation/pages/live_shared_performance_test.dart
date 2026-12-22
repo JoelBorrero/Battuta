@@ -35,6 +35,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart' show Either, Left;
 import 'package:go_router/go_router.dart';
 
+import '../../../../support/chart_place.dart';
 import '../../../../support/device_prefs_fakes.dart';
 import '../../../../support/fake_organization_repository.dart';
 import '../../../../support/live_fakes.dart';
@@ -657,6 +658,299 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.published, isEmpty);
       expect(container.read(liveSyncControllerProvider).performing, isNull);
+    });
+  });
+
+  group('where the director\'s chart comes to rest', () {
+    late ProviderContainer container;
+
+    final chartFinder = find.byKey(const ValueKey('performance_chart_scroll'));
+
+    Future<void> pumpDirector(
+      WidgetTester tester, {
+      bool hosting = true,
+    }) async {
+      phone(tester);
+      service = FakeLiveSyncService(
+        status: hosting
+            ? LiveSyncStatus.connected
+            : LiveSyncStatus.disconnected,
+        mode: LiveSyncMode.director,
+      );
+      container = makeContainer();
+      container.read(liveSyncControllerProvider);
+      await tester.pumpWidget(
+        app(container, const LivePerformancePage(setlistId: 'set')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// Of the positions sent since [from], those that say where the chart is.
+    List<LivePositionFrame> atRest(WidgetTester tester, int from) {
+      final place = placeOnScreen(tester);
+      return [
+        for (final p in service.positions.skip(from))
+          if (p.cueIndex == place.$1 && (p.progress - place.$2).abs() < 0.001)
+            p,
+      ];
+    }
+
+    void expectSentOnce(WidgetTester tester, int from) {
+      expect(atRest(tester, from), hasLength(1));
+      expect(service.positions.last, atRest(tester, from).single);
+      expect(service.positions.last.scrolling, isFalse);
+    }
+
+    testWidgets('a drag inside a section is sent once', (tester) async {
+      await pumpDirector(tester);
+      final sent = service.positions.length;
+
+      await tester.drag(chartFinder, const Offset(0, -100));
+      await tester.pumpAndSettle();
+
+      expect(placeOnScreen(tester).$1, 0);
+      expect(placeOnScreen(tester).$2, greaterThan(0.05));
+      expect(service.positions.length, sent + 1);
+      expectSentOnce(tester, sent);
+    });
+
+    testWidgets('a fling inside a section is sent once, when it rests', (
+      tester,
+    ) async {
+      await pumpDirector(tester);
+      final sent = service.positions.length;
+
+      await tester.fling(chartFinder, const Offset(0, -50), 600);
+      final released = chartPosition(tester).pixels;
+      expect(service.positions.length, sent);
+      await tester.pumpAndSettle();
+
+      expect(chartPosition(tester).pixels, greaterThan(released + 20));
+      expect(placeOnScreen(tester).$1, 0);
+      expect(service.positions.length, sent + 1);
+      expectSentOnce(tester, sent);
+    });
+
+    testWidgets('a fling into another section is sent once', (tester) async {
+      await pumpDirector(tester);
+      final sent = service.positions.length;
+
+      await tester.fling(chartFinder, const Offset(0, -150), 1800);
+      await tester.pumpAndSettle();
+
+      expect(placeOnScreen(tester).$1, greaterThan(0));
+      expect(service.positions.length, sent + 1);
+      expectSentOnce(tester, sent);
+    });
+
+    testWidgets('a drag that ends in another section', (tester) async {
+      await pumpDirector(tester);
+      final sent = service.positions.length;
+
+      final finger = await tester.startGesture(tester.getCenter(chartFinder));
+      for (var i = 0; i < 30; i++) {
+        await finger.moveBy(const Offset(0, -20));
+        await tester.pump();
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      expect(placeOnScreen(tester).$1, greaterThan(0));
+      expectSentOnce(tester, sent);
+    });
+
+    testWidgets('a drag back to the exact start sends nothing', (tester) async {
+      await pumpDirector(tester);
+      final sent = service.positions.length;
+
+      final finger = await tester.startGesture(tester.getCenter(chartFinder));
+      await finger.moveBy(const Offset(0, -100));
+      await tester.pump();
+      await finger.moveBy(const Offset(0, 150));
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      expect(chartPosition(tester).pixels, 0);
+      expect(service.positions.length, sent);
+    });
+
+    testWidgets('Next during a fling wins', (tester) async {
+      await pumpDirector(tester);
+      await tester.fling(chartFinder, const Offset(0, -50), 600);
+      await tester.pump(const Duration(milliseconds: 30));
+      final sent = service.positions.length;
+
+      await tester.tap(find.byKey(const ValueKey('perf_next')));
+      await tester.pumpAndSettle();
+
+      expect(container.read(performanceControllerProvider).cueIndex, 1);
+      expect(service.positions.length, sent + 1);
+      expect(service.positions.last.cueIndex, 1);
+      expect(service.positions.last.progress, 0);
+    });
+
+    testWidgets('a resize with the finger down leaves the drag alone', (
+      tester,
+    ) async {
+      await pumpDirector(tester);
+      final finger = await tester.startGesture(tester.getCenter(chartFinder));
+      await finger.moveBy(const Offset(0, -100));
+      await tester.pump();
+      final sent = service.positions.length;
+
+      await resizeTo(tester, 360, 700);
+      expect(service.positions.length, sent);
+      final before = chartPosition(tester).pixels;
+      await finger.moveBy(const Offset(0, -60));
+      await tester.pump(const Duration(seconds: 1));
+      expect(chartPosition(tester).pixels, closeTo(before + 60, 1));
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      expectSentOnce(tester, sent);
+    });
+
+    testWidgets('nothing is sent when this device is not hosting', (
+      tester,
+    ) async {
+      await pumpDirector(tester, hosting: false);
+      await tester.drag(chartFinder, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      await tester.fling(chartFinder, const Offset(0, -100), 1000);
+      await tester.pumpAndSettle();
+      expect(service.published, isEmpty);
+    });
+  });
+
+  group('a follower\'s chart and resizes', () {
+    late ProviderContainer container;
+
+    final chartFinder = find.byKey(const ValueKey('performance_chart_scroll'));
+
+    final long = Song(
+      id: 'a',
+      title: 'Long lines',
+      artist: 'Artist',
+      key: 'E',
+      tempo: 120,
+      sections: [
+        for (var i = 0; i < 3; i++)
+          SongSection(
+            id: 'long-$i',
+            name: 'Part $i',
+            orderIndex: i,
+            lyrics: wrappingLyrics('Part $i', 6),
+          ),
+      ],
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    final longSession = sessionFrameOf(
+      PerformancePlan.fromSong(long),
+      'Joel iPad',
+    );
+
+    Future<void> pumpFollower(
+      WidgetTester tester, {
+      required double progress,
+      bool scrolling = false,
+    }) async {
+      phone(tester);
+      service.emitStatus(LiveSyncStatus.connected);
+      container = makeContainer(withSongs: false);
+      container.read(liveSyncControllerProvider);
+      await tester.pumpWidget(
+        app(container, const LivePerformancePage(follow: true)),
+      );
+      service.emitFrame(longSession);
+      service.emitFrame(
+        position(cue: 1, progress: progress, scrolling: scrolling, seq: 1),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    PerformanceState state() => container.read(followerControllerProvider);
+
+    void expectPlace(WidgetTester tester, (int, double) place) {
+      final now = placeOnScreen(tester);
+      expect(now.$1, place.$1, reason: 'section');
+      expect(now.$2, closeTo(place.$2, 0.002), reason: 'place in it');
+    }
+
+    testWidgets('following: kept, and the next position moves nothing', (
+      tester,
+    ) async {
+      await pumpFollower(tester, progress: 0.5);
+      final place = placeOnScreen(tester);
+      expect(place.$1, 1);
+      expect(place.$2, closeTo(0.5, 0.02));
+      final height = sectionHeight(tester, 0);
+
+      await resizeTo(tester, 800, 500);
+      expect(sectionHeight(tester, 0), lessThan(height));
+      expectPlace(tester, place);
+      expect(state().following, isTrue);
+
+      final offset = chartPosition(tester).pixels;
+      service.emitFrame(position(cue: 1, progress: 0.5, seq: 2));
+      await tester.pumpAndSettle();
+      expect(chartPosition(tester).pixels, offset);
+      expect(service.published, isEmpty);
+    });
+
+    testWidgets('following a scrolling director: it goes on', (tester) async {
+      await pumpFollower(tester, progress: 0.2, scrolling: true);
+      final place = placeOnScreen(tester);
+
+      await resizeTo(tester, 800, 500);
+      expectPlace(tester, place);
+      expect(state().isScrolling, isTrue);
+      final offset = chartPosition(tester).pixels;
+      await tester.pump(const Duration(seconds: 1));
+      expect(chartPosition(tester).pixels, greaterThan(offset));
+
+      service.emitFrame(position(cue: 1, progress: 0.4, seq: 2));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a drag moves all the way although the bar appears', (
+      tester,
+    ) async {
+      await pumpFollower(tester, progress: 0.2);
+      final start = chartPosition(tester).pixels;
+      final height = tester.getSize(chartFinder).height;
+
+      final finger = await tester.startGesture(tester.getCenter(chartFinder));
+      for (var i = 0; i < 20; i++) {
+        await finger.moveBy(const Offset(0, -10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(tester.getSize(chartFinder).height, lessThan(height));
+      expect(chartPosition(tester).pixels - start, greaterThanOrEqualTo(180));
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(state().following, isFalse);
+      expect(chartPosition(tester).pixels - start, greaterThanOrEqualTo(180));
+      expect(service.published, isEmpty);
+    });
+
+    testWidgets('looking around: its own place is kept', (tester) async {
+      await pumpFollower(tester, progress: 0.2);
+      await tester.drag(chartFinder, const Offset(0, -150));
+      await tester.pumpAndSettle();
+      expect(state().following, isFalse);
+      final place = placeOnScreen(tester);
+      expect(place.$2, greaterThan(0.1), reason: 'mid-section');
+
+      await resizeTo(tester, 800, 500);
+      await tester.pumpAndSettle();
+      expectPlace(tester, place);
+      expect(state().cueIndex, place.$1);
     });
   });
 

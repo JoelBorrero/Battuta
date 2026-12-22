@@ -216,6 +216,9 @@ class PerformanceController extends Notifier<PerformanceState> {
   /// The director's reading line, as a fraction of the current section.
   double _progress = 0;
 
+  /// The song, section and progress of the last position sent.
+  (int, int, double)? _sentPlace;
+
   /// The label last sent as the director's next cue.
   String? _sentCue;
 
@@ -304,6 +307,7 @@ class PerformanceController extends Notifier<PerformanceState> {
 
   void _publishPosition(PerformanceState s) {
     if (s.plan == null) return;
+    _sentPlace = (s.songIndex, s.cueIndex, _progress);
     final sync = ref.read(liveSyncControllerProvider.notifier);
     sync.publishPosition(
       LivePositionFrame(
@@ -343,6 +347,14 @@ class PerformanceController extends Notifier<PerformanceState> {
   void reportProgress(double value) {
     if (state.remote) return;
     _progress = value.isFinite ? value.clamp(0.0, 1.0) : 0.0;
+  }
+
+  /// The director's chart came to rest after a drag or fling: the followers
+  /// hear where, unless that is what they heard last.
+  void publishPlace() {
+    if (!_directing || state.plan == null) return;
+    if ((state.songIndex, state.cueIndex, _progress) == _sentPlace) return;
+    _publishPosition(state);
   }
 
   // ── Follower: apply ───────────────────────────────────────────────────

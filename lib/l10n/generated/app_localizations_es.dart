@@ -1125,42 +1125,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onStageNow => 'EN ESCENARIO AHORA';
 
   @override
-  String get localLanDirectorServer => 'SERVIDOR DIRECTOR LAN LOCAL';
-
-  @override
-  String get connectToDirectorDevice => 'CONECTAR A DISPOSITIVO DIRECTOR';
-
-  @override
-  String get startZeroConfigServer =>
-      'Inicia un servidor WebSocket local sin configuración para que todos los músicos sigan tus señales en vivo.';
-
-  @override
-  String serverRunningOnPort(int port) {
-    return 'Servidor activo en el puerto efímero $port. Las tablets de los miembros pueden conectarse en esta red Wi-Fi local.';
-  }
-
-  @override
-  String get stopHostServer => 'Detener Servidor';
-
-  @override
-  String get startLanHost => 'Iniciar Servidor LAN';
-
-  @override
-  String get directorHostIp => 'IP del Director';
-
-  @override
-  String get portLabel => 'Puerto';
-
-  @override
   String get disconnect => 'Desconectar';
-
-  @override
-  String get connectAsFollower => 'Conectar como Seguidor';
-
-  @override
-  String connectionFailed(String error) {
-    return 'Fallo al conectar: $error';
-  }
 
   @override
   String get supabaseConfigExplanation =>
@@ -3755,11 +3720,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get liveNowPerformingOpen => 'Abrir la interpretación';
-
-  @override
-  String liveNowFollowing(String title) {
-    return 'Siguiendo: $title';
-  }
 
   @override
   String get liveNowFollowingOpen => 'Abrir';

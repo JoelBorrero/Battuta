@@ -2126,71 +2126,11 @@ abstract class AppLocalizations {
   /// **'ON STAGE NOW'**
   String get onStageNow;
 
-  /// Header for director server card
-  ///
-  /// In en, this message translates to:
-  /// **'LOCAL LAN DIRECTOR SERVER'**
-  String get localLanDirectorServer;
-
-  /// Header for follower connection card
-  ///
-  /// In en, this message translates to:
-  /// **'CONNECT TO DIRECTOR DEVICE'**
-  String get connectToDirectorDevice;
-
-  /// Instruction for starting director server
-  ///
-  /// In en, this message translates to:
-  /// **'Start a zero-configuration local WebSocket server so all band members follow your live cues.'**
-  String get startZeroConfigServer;
-
-  /// Status message when director server is active
-  ///
-  /// In en, this message translates to:
-  /// **'Server running on ephemeral port {port}. Band member tablets can connect on this local Wi-Fi.'**
-  String serverRunningOnPort(int port);
-
-  /// Button to stop director server
-  ///
-  /// In en, this message translates to:
-  /// **'Stop Host Server'**
-  String get stopHostServer;
-
-  /// Button to start director server
-  ///
-  /// In en, this message translates to:
-  /// **'Start LAN Host'**
-  String get startLanHost;
-
-  /// Input label for director IP address
-  ///
-  /// In en, this message translates to:
-  /// **'Director Host IP'**
-  String get directorHostIp;
-
-  /// Input label for port number
-  ///
-  /// In en, this message translates to:
-  /// **'Port'**
-  String get portLabel;
-
   /// Button to disconnect from live session
   ///
   /// In en, this message translates to:
   /// **'Disconnect'**
   String get disconnect;
-
-  /// Button to connect as live session follower
-  ///
-  /// In en, this message translates to:
-  /// **'Connect as Follower'**
-  String get connectAsFollower;
-
-  /// Snackbar message when live connection fails
-  ///
-  /// In en, this message translates to:
-  /// **'Connection failed: {error}'**
-  String connectionFailed(String error);
 
   /// Explanation text in Supabase config dialog
   ///
@@ -6545,12 +6485,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open performance'**
   String get liveNowPerformingOpen;
-
-  /// Live tab card while this device follows a director
-  ///
-  /// In en, this message translates to:
-  /// **'Following: {title}'**
-  String liveNowFollowing(String title);
 
   /// Live tab button: back into the follower view
   ///

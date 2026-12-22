@@ -381,18 +381,20 @@ class _LivePerformancePageState extends ConsumerState<LivePerformancePage> {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth < _wideBreakpoint) return main;
+              // The same Row either way, so the chart keeps its state (and
+              // its place) across the breakpoint.
               return Row(
                 children: [
                   Expanded(child: main),
-                  SizedBox(
-                    width: 300,
-                    child: SetlistOutline(
-                      plan: plan,
-                      songIndex: state.songIndex,
-                      onSelect: (i) => notifier.jumpToCue(0, songIndex: i),
+                  if (constraints.maxWidth >= _wideBreakpoint)
+                    SizedBox(
+                      width: 300,
+                      child: SetlistOutline(
+                        plan: plan,
+                        songIndex: state.songIndex,
+                        onSelect: (i) => notifier.jumpToCue(0, songIndex: i),
+                      ),
                     ),
-                  ),
                 ],
               );
             },

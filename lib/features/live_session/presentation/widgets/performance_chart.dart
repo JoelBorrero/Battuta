@@ -16,6 +16,7 @@ import 'package:battuta/features/settings/presentation/providers/stage_preferenc
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// One song's chart. Give it a `ValueKey` of the song so each song starts at
@@ -49,8 +50,19 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
   final _scroll = ScrollController();
   late final AutoScrollController _auto;
   late List<GlobalKey> _keys;
-  double? _viewport;
+  Size? _viewport;
   int _navToken = 0;
+
+  /// The section at the reading line and how far through it, as last seen. A
+  /// resize goes back to it, and never measures it again from the result, so
+  /// resizing over and over does not drift.
+  (int, double)? _kept;
+
+  /// A move to a section is animating.
+  bool _moving = false;
+
+  /// A finger, wheel or fling is moving the chart and it has not rested yet.
+  bool _userScrolling = false;
 
   @override
   void initState() {
@@ -177,6 +189,7 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
     final position = _scroll.position;
     final place = _placeAt(position.pixels, position.viewportDimension);
     if (place == null) return;
+    _kept = place;
     final notifier = ref.read(_provider.notifier);
     notifier.reportProgress(place.$2);
     notifier.followScroll(place.$1);
@@ -210,6 +223,37 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
       position.viewportDimension,
     ).clamp(0.0, position.maxScrollExtent);
     _scroll.jumpTo(target);
+    _keepPlace();
+    _updateAtEnd();
+  }
+
+  void _keepPlace() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    _kept = _placeAt(position.pixels, position.viewportDimension) ?? _kept;
+  }
+
+  /// Puts [kept] back on the reading line after the chart changed size (a
+  /// rotated screen, a resized window). The auto-scroll goes on.
+  void _restore((int, double)? kept) {
+    // A jump would cancel the drag in progress; the place is measured again
+    // when the scroll rests.
+    if (_userScrolling || !_scroll.hasClients) return;
+    if (kept == null || _moving || kept.$1 >= widget.song.cues.length) {
+      _goToCue(animate: false);
+      return;
+    }
+    final top = _top(kept.$1);
+    final span = _span(kept.$1);
+    if (top == null || span == null) return;
+    final position = _scroll.position;
+    _scroll.jumpTo(
+      // [_offsetFor] puts the line 2 points under what it is given.
+      _offsetFor(
+        top + kept.$2 * span - 2,
+        position.viewportDimension,
+      ).clamp(0.0, position.maxScrollExtent),
+    );
     _updateAtEnd();
   }
 
@@ -231,6 +275,8 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
   }
 
   Future<void> _goToCue({required bool animate}) async {
+    // This move wins over a fling that has not rested yet.
+    _userScrolling = false;
     if (!_scroll.hasClients) return;
     final cue = ref.read(_provider).cueIndex;
     final top = _top(cue);
@@ -254,7 +300,8 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
     final wasPlaying = _auto.isRunning;
     _auto.stop();
     final reduce = MediaQuery.disableAnimationsOf(context);
-    if (animate && !reduce && (target - position.pixels).abs() > 1) {
+    _moving = animate && !reduce && (target - position.pixels).abs() > 1;
+    if (_moving) {
       await _scroll.animateTo(
         target,
         duration: const Duration(milliseconds: 300),
@@ -264,6 +311,8 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
       _scroll.jumpTo(target);
     }
     if (!mounted || token != _navToken) return;
+    _moving = false;
+    _keepPlace();
     _updateAtEnd();
     if (wasPlaying || ref.read(_provider).isScrolling) {
       _auto.start();
@@ -309,16 +358,36 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
   }
 
   bool _onScroll(ScrollNotification notification) {
-    if (notification is UserScrollNotification &&
-        notification.direction != ScrollDirection.idle) {
-      // A hand on the chart takes over from the auto-scroll (and a follower
-      // stops following).
-      ref.read(_provider.notifier).userScrolled();
+    if (notification is UserScrollNotification) {
+      if (notification.direction != ScrollDirection.idle) {
+        // Set first: the takeover below can resize the chart.
+        _userScrolling = true;
+        // A hand on the chart takes over from the auto-scroll (and a follower
+        // stops following).
+        ref.read(_provider.notifier).userScrolled();
+      } else if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        // A resize ended the fling during layout: nothing can be measured
+        // or sent until the frame is over.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _onRest();
+        });
+      } else {
+        _onRest();
+      }
     } else if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
       _sync();
     }
     return false;
+  }
+
+  /// The drag or fling came to rest: the followers hear where.
+  void _onRest() {
+    if (!_userScrolling) return;
+    _userScrolling = false;
+    _sync();
+    ref.read(_provider.notifier).publishPlace();
   }
 
   // ── Build ─────────────────────────────────────────────────────────────
@@ -347,11 +416,13 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
     return LayoutBuilder(
       builder: (context, constraints) {
         final previous = _viewport;
-        _viewport = constraints.maxHeight;
+        _viewport = constraints.biggest;
         if (previous != null && previous != _viewport) {
-          // Rotated or resized: keep the current section on screen.
+          // Rotated or resized: keep the place on screen. Taken now, before
+          // the new layout.
+          final kept = _kept;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _goToCue(animate: false);
+            if (mounted) _restore(kept);
           });
         }
         return NotificationListener<ScrollNotification>(

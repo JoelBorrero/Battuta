@@ -1119,42 +1119,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onStageNow => 'ON STAGE NOW';
 
   @override
-  String get localLanDirectorServer => 'LOCAL LAN DIRECTOR SERVER';
-
-  @override
-  String get connectToDirectorDevice => 'CONNECT TO DIRECTOR DEVICE';
-
-  @override
-  String get startZeroConfigServer =>
-      'Start a zero-configuration local WebSocket server so all band members follow your live cues.';
-
-  @override
-  String serverRunningOnPort(int port) {
-    return 'Server running on ephemeral port $port. Band member tablets can connect on this local Wi-Fi.';
-  }
-
-  @override
-  String get stopHostServer => 'Stop Host Server';
-
-  @override
-  String get startLanHost => 'Start LAN Host';
-
-  @override
-  String get directorHostIp => 'Director Host IP';
-
-  @override
-  String get portLabel => 'Port';
-
-  @override
   String get disconnect => 'Disconnect';
-
-  @override
-  String get connectAsFollower => 'Connect as Follower';
-
-  @override
-  String connectionFailed(String error) {
-    return 'Connection failed: $error';
-  }
 
   @override
   String get supabaseConfigExplanation =>
@@ -3727,11 +3692,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get liveNowPerformingOpen => 'Open performance';
-
-  @override
-  String liveNowFollowing(String title) {
-    return 'Following: $title';
-  }
 
   @override
   String get liveNowFollowingOpen => 'Open';
