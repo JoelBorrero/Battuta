@@ -147,6 +147,9 @@ final class AppRoutes {
   /// tabs). Query: `setlist=<id>` or `song=<id>`.
   static const String livePerform = '/live/perform';
 
+  /// A follower's view of the director's performance.
+  static const String liveFollow = '/live/follow';
+
   /// The performance of setlist [setlistId].
   static String performSetlist(String setlistId) =>
       '$livePerform?setlist=${Uri.encodeQueryComponent(setlistId)}';

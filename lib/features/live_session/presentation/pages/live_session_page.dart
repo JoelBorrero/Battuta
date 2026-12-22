@@ -2,12 +2,12 @@
 ///
 /// Provides stage synchronization controls for directors and band members:
 /// - Start a session: perform a setlist on this device (see the performance page).
-/// - Director Mode: Local LAN WebSocket host and LeaderLock section requests.
-/// - Follower Mode: Real-time section following, upcoming cue banner, and request queuing.
-/// - Integrated [StageCueBanner].
+/// - Director Mode: host a LAN session and perform a set for the followers.
+/// - Follower Mode: find and join a session; its performance opens by itself.
 library;
 
 import 'package:battuta/app/design_system/design_system.dart';
+import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/core/platform/screen_wake_lock.dart';
 import 'package:battuta/features/live_session/presentation/widgets/director_host_card.dart';
 import 'package:battuta/features/live_session/presentation/widgets/join_by_address_sheet.dart';
@@ -18,11 +18,12 @@ import 'package:battuta/features/organizations/presentation/widgets/inbox_button
 import 'package:battuta/features/profile/presentation/widgets/profile_avatar_button.dart';
 import 'package:battuta/features/settings/presentation/providers/stage_preferences_provider.dart';
 import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
+import 'package:battuta/features/sync/presentation/providers/live_follow_provider.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
-import 'package:battuta/features/sync/presentation/widgets/stage_cue_banner.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 class LiveSessionPage extends ConsumerStatefulWidget {
   const LiveSessionPage({super.key});
@@ -145,6 +146,31 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
     if (state == AppLifecycleState.resumed) _syncNotifier.ensureHosting();
   }
 
+  /// The song the director has on stage; "Song unavailable" for one without a
+  /// title (a setlist item whose song the director does not have).
+  String _stageSong(LiveFollowState follow) {
+    final songs = follow.session?.songs ?? const [];
+    final index = follow.position?.songIndex ?? 0;
+    if (songs.isEmpty) return '';
+    final title = songs[index.clamp(0, songs.length - 1)].title;
+    if (title.isNotEmpty) return title;
+    return AppLocalizations.of(context)?.livePerfSongUnavailable ??
+        'Song unavailable';
+  }
+
+  void _openFollow() {
+    if (!mounted) return;
+    // Never over something else: another performance page, a dialog. The
+    // "Open" card on this page is there for that case.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // In the app this page sits in the tab shell's navigator, so it stays
+    // "current" under full-screen pages and dialogs: ask the shell's route too.
+    if (ModalRoute.of(Navigator.of(context).context)?.isCurrent == false) {
+      return;
+    }
+    GoRouter.maybeOf(context)?.push(AppRoutes.liveFollow);
+  }
+
   /// Followers that are not in a session list the sessions nearby.
   void _syncBrowsing() {
     if (!mounted) return;
@@ -201,6 +227,10 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
       liveSyncControllerProvider.select((s) => (s.isDirector, s.status)),
       (_, _) => _syncBrowsing(),
     );
+    // The director's performance opens by itself when it first arrives.
+    ref.listen(liveFollowProvider.select((s) => s.session != null), (was, has) {
+      if (has && was != true) _openFollow();
+    });
     ref.listen(liveSyncControllerProvider.select((s) => s.pendingJoin), (
       _,
       pending,
@@ -212,6 +242,7 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
     final deviceName = ref.watch(liveDeviceNameProvider);
     final syncState = ref.watch(liveSyncControllerProvider);
     final syncNotifier = ref.read(liveSyncControllerProvider.notifier);
+    final follow = ref.watch(liveFollowProvider);
 
     final connectionLabel = switch (syncState.status) {
       LiveSyncStatus.connected =>
@@ -225,12 +256,6 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
     };
     // Leave must stay available while the follower is trying to come back.
     final inSession = syncState.isConnected || syncState.isReconnecting;
-
-    final startStyle = FilledButton.styleFrom(
-      backgroundColor: brand.accent,
-      foregroundColor: brand.onAccent,
-      minimumSize: const Size(44, 44),
-    );
 
     return Scaffold(
       appBar: AppBar(
@@ -334,106 +359,78 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
 
                   const SizedBox(height: 14),
 
-                  // ── Live Stage Cue Banner (If Active Cue Present) ──
-                  if (syncState.activeCue != null) ...[
-                    StageCueBanner(
-                      key: ValueKey(syncState.activeCue!.sequenceNumber),
-                      cue: syncState.activeCue!,
-                      onDismiss: syncNotifier.dismissCue,
-                      onJumpNow: () {
-                        final label = syncState.activeCue!.nextSectionLabel;
-                        syncNotifier.jumpNowSection(label);
-                        syncNotifier.dismissCue();
-                      },
-                      isDirector: syncState.isDirector,
+                  // ── Director: the set being performed ──
+                  if (syncState.isHosting && syncState.performing != null) ...[
+                    _NowCard(
+                      key: const ValueKey('live_now_performing'),
+                      caption: l10n?.onStageNow ?? 'ON STAGE NOW',
+                      title:
+                          l10n?.liveNowPerforming(
+                            syncState.performing!.title,
+                          ) ??
+                          'Now performing: ${syncState.performing!.title}',
+                      buttonKey: const ValueKey('live_now_performing_open'),
+                      buttonLabel:
+                          l10n?.liveNowPerformingOpen ?? 'Open performance',
+                      onOpen: () =>
+                          GoRouter.maybeOf(context)
+                              ?.push(syncState.performing!.route),
                     ),
                     const SizedBox(height: 14),
                   ],
 
-                  // ── What the director has on stage (in a session) ──
-                  if (inSession) ...[
+                  // ── Follower: what the director has on stage ──
+                  if (inSession &&
+                      !syncState.isDirector &&
+                      follow.session != null) ...[
+                    _NowCard(
+                      key: const ValueKey('live_now_following'),
+                      caption: l10n?.onStageNow ?? 'ON STAGE NOW',
+                      title: _stageSong(follow),
+                      subtitle: follow.cueLabel.isEmpty
+                          ? null
+                          : (l10n?.livePerfNextCue(follow.cueLabel) ??
+                                'Next: ${follow.cueLabel}'),
+                      buttonKey: const ValueKey('live_now_following_open'),
+                      buttonLabel: l10n?.liveNowFollowingOpen ?? 'Open',
+                      onOpen: _openFollow,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // ── The director speaks another protocol version ──
+                  if (inSession &&
+                      !syncState.isDirector &&
+                      follow.updateRequired &&
+                      follow.session == null) ...[
                     StageCard(
-                      padding: const EdgeInsets.all(20),
+                      key: const ValueKey('live_update_required'),
+                      selected: true,
+                      padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            l10n?.onStageNow ?? 'ON STAGE NOW',
-                            style: TextStyle(
-                              fontSize: 12,
-                              letterSpacing: 0.6,
+                            l10n?.liveUpdateRequired ?? 'Update Battuta',
+                            style: const TextStyle(
                               fontWeight: FontWeight.w700,
-                              color: brand.inkMuted,
+                              fontSize: 15,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: brand.accent,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  syncState.activeSectionId ??
-                                      (l10n?.introPreRoll ??
-                                          'INTRO / PRE-ROLL'),
-                                  style: TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                    color: brand.accentInk,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                l10n?.queuedNext ?? 'Queued Next:',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: brand.inkMuted,
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: brand.accentWash,
-                                  borderRadius: BorderRadius.circular(
-                                    BattutaRadius.xs,
-                                  ),
-                                ),
-                                child: Text(
-                                  syncState.queuedSectionLabel ??
-                                      (l10n?.waitingForCue ??
-                                          'None (Waiting for cue)'),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: brand.accentInk,
-                                  ),
-                                ),
-                              ),
-                            ],
+                          const SizedBox(height: 4),
+                          Text(
+                            l10n?.liveUpdateRequiredBody ??
+                                'This session was started with a different '
+                                    'version of Battuta. Update Battuta on both '
+                                    'devices to follow it.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: brand.inkMuted,
+                            ),
                           ),
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 14),
                   ],
 
@@ -472,68 +469,87 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage>
                       ),
                     ],
                   ],
-
-                  // ── Pending Follower Override Requests (LeaderLock) ──
-                  if (syncState.isDirector &&
-                      syncState.pendingRequests.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    StageCard(
-                      selected: true,
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.shield,
-                                color: brand.accentInk,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  l10n?.leaderLockRequestsTitle ?? 'LeaderLock: Musician Transition Requests',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          for (final req in syncState.pendingRequests)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                l10n?.requestPrefix(req.currentSectionId) ??
-                                    'Request: ${req.currentSectionId}',
-                              ),
-                              subtitle: Text(
-                                l10n?.followerRequestedChange ??
-                                    'Follower requested section change',
-                              ),
-                              trailing: FilledButton(
-                                style: startStyle,
-                                onPressed: () {
-                                  syncNotifier.jumpNowSection(
-                                    req.currentSectionId,
-                                  );
-                                },
-                                child: Text(
-                                  l10n?.approveJump ?? 'Approve Jump',
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A card that names what is on stage and has a button into it.
+class _NowCard extends StatelessWidget {
+  const _NowCard({
+    required this.caption,
+    required this.title,
+    required this.buttonKey,
+    required this.buttonLabel,
+    required this.onOpen,
+    this.subtitle,
+    super.key,
+  });
+
+  final String caption;
+  final String title;
+  final String? subtitle;
+  final Key buttonKey;
+  final String buttonLabel;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final brand = BattutaBrand.of(context);
+    return StageCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  caption,
+                  style: TextStyle(
+                    fontSize: 12,
+                    letterSpacing: 0.6,
+                    fontWeight: FontWeight.w700,
+                    color: brand.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.2,
+                    color: brand.accentInk,
+                  ),
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: brand.inkMuted),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton(
+            key: buttonKey,
+            style: FilledButton.styleFrom(
+              backgroundColor: brand.accent,
+              foregroundColor: brand.onAccent,
+              minimumSize: const Size(44, 44),
+            ),
+            onPressed: onOpen,
+            child: Text(buttonLabel),
           ),
         ],
       ),

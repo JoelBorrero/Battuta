@@ -1886,18 +1886,6 @@ abstract class AppLocalizations {
   /// **'Assign Musician'**
   String get assignMusician;
 
-  /// Button to trigger test stage cue
-  ///
-  /// In en, this message translates to:
-  /// **'Trigger Test Cue'**
-  String get triggerTestCue;
-
-  /// Button to approve section jump in live sync
-  ///
-  /// In en, this message translates to:
-  /// **'Approve Jump'**
-  String get approveJump;
-
   /// Notification when Gemini API key is saved
   ///
   /// In en, this message translates to:
@@ -2132,24 +2120,6 @@ abstract class AppLocalizations {
   /// **'ON STAGE NOW'**
   String get onStageNow;
 
-  /// Default active section when none is cued
-  ///
-  /// In en, this message translates to:
-  /// **'INTRO / PRE-ROLL'**
-  String get introPreRoll;
-
-  /// Label for upcoming queued section
-  ///
-  /// In en, this message translates to:
-  /// **'Queued Next:'**
-  String get queuedNext;
-
-  /// Placeholder when no section is queued
-  ///
-  /// In en, this message translates to:
-  /// **'None (Waiting for cue)'**
-  String get waitingForCue;
-
   /// Header for director server card
   ///
   /// In en, this message translates to:
@@ -2215,36 +2185,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection failed: {error}'**
   String connectionFailed(String error);
-
-  /// Header for incoming follower override requests
-  ///
-  /// In en, this message translates to:
-  /// **'LeaderLock: Musician Transition Requests'**
-  String get leaderLockRequestsTitle;
-
-  /// Subtitle for follower transition request
-  ///
-  /// In en, this message translates to:
-  /// **'Follower requested section change'**
-  String get followerRequestedChange;
-
-  /// Title for follower request item
-  ///
-  /// In en, this message translates to:
-  /// **'Request: {section}'**
-  String requestPrefix(String section);
-
-  /// Button to immediately jump to section
-  ///
-  /// In en, this message translates to:
-  /// **'JUMP'**
-  String get jumpAction;
-
-  /// Button to clear queued live section
-  ///
-  /// In en, this message translates to:
-  /// **'CLEAR QUEUE'**
-  String get clearQueueAction;
 
   /// Explanation text in Supabase config dialog
   ///
@@ -6102,12 +6042,6 @@ abstract class AppLocalizations {
   /// **'End'**
   String get endSessionAction;
 
-  /// Suffix on the queued section chip, after a middle dot
-  ///
-  /// In en, this message translates to:
-  /// **'NEXT'**
-  String get sectionChipNext;
-
   /// Title of the dialog confirming End on the Live page
   ///
   /// In en, this message translates to:
@@ -6432,12 +6366,6 @@ abstract class AppLocalizations {
   /// **'Next'**
   String get livePerfNext;
 
-  /// Transport: next song, once the chart has reached its end
-  ///
-  /// In en, this message translates to:
-  /// **'Next song'**
-  String get livePerfNextSong;
-
   /// Transport: finish the set, on the last section
   ///
   /// In en, this message translates to:
@@ -6551,6 +6479,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Bars per chart line'**
   String get barsPerLineLabel;
+
+  /// Pill while a musician follows the director
+  ///
+  /// In en, this message translates to:
+  /// **'Following {name}'**
+  String livePerfFollowing(String name);
+
+  /// Follower button: stop following the director for a moment
+  ///
+  /// In en, this message translates to:
+  /// **'Look around'**
+  String get livePerfLookAround;
+
+  /// Follower button: catch up with the director again
+  ///
+  /// In en, this message translates to:
+  /// **'Back to live'**
+  String get livePerfBackToLive;
+
+  /// Follower pill when the connection to the director dropped
+  ///
+  /// In en, this message translates to:
+  /// **'Director left'**
+  String get livePerfDirectorLeft;
+
+  /// Follower view before the director has sent the set
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the director…'**
+  String get livePerfWaiting;
+
+  /// Follower view before the director has sent the set, explanation
+  ///
+  /// In en, this message translates to:
+  /// **'The set appears here as soon as the director starts.'**
+  String get livePerfWaitingBody;
+
+  /// Used in "Following the director" when the director has no name
+  ///
+  /// In en, this message translates to:
+  /// **'the director'**
+  String get livePerfTheDirector;
+
+  /// Caption of the banner that names what the director plays next
+  ///
+  /// In en, this message translates to:
+  /// **'Director next'**
+  String get liveDirectorNext;
+
+  /// Live tab card while this device is performing a set as director
+  ///
+  /// In en, this message translates to:
+  /// **'Now performing: {title}'**
+  String liveNowPerforming(String title);
+
+  /// Live tab button: back into the performance view
+  ///
+  /// In en, this message translates to:
+  /// **'Open performance'**
+  String get liveNowPerformingOpen;
+
+  /// Live tab card while this device follows a director
+  ///
+  /// In en, this message translates to:
+  /// **'Following: {title}'**
+  String liveNowFollowing(String title);
+
+  /// Live tab button: back into the follower view
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get liveNowFollowingOpen;
+
+  /// Live tab title when the director runs another Live protocol version
+  ///
+  /// In en, this message translates to:
+  /// **'Update Battuta'**
+  String get liveUpdateRequired;
+
+  /// Live tab explanation of the update notice
+  ///
+  /// In en, this message translates to:
+  /// **'This session was started with a different version of Battuta. Update Battuta on both devices to follow it.'**
+  String get liveUpdateRequiredBody;
+
+  /// Title shown for a set song the director does not have and that has no name
+  ///
+  /// In en, this message translates to:
+  /// **'Song unavailable'**
+  String get livePerfSongUnavailable;
 }
 
 class _AppLocalizationsDelegate

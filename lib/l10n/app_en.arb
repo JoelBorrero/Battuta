@@ -1421,14 +1421,6 @@
   "@assignMusician": {
     "description": "Action to assign musician to service"
   },
-  "triggerTestCue": "Trigger Test Cue",
-  "@triggerTestCue": {
-    "description": "Button to trigger test stage cue"
-  },
-  "approveJump": "Approve Jump",
-  "@approveJump": {
-    "description": "Button to approve section jump in live sync"
-  },
   "geminiApiKeySaved": "Gemini API key saved securely.",
   "@geminiApiKeySaved": {
     "description": "Notification when Gemini API key is saved"
@@ -1606,18 +1598,6 @@
   "@onStageNow": {
     "description": "Label for currently active stage section"
   },
-  "introPreRoll": "INTRO / PRE-ROLL",
-  "@introPreRoll": {
-    "description": "Default active section when none is cued"
-  },
-  "queuedNext": "Queued Next:",
-  "@queuedNext": {
-    "description": "Label for upcoming queued section"
-  },
-  "waitingForCue": "None (Waiting for cue)",
-  "@waitingForCue": {
-    "description": "Placeholder when no section is queued"
-  },
   "localLanDirectorServer": "LOCAL LAN DIRECTOR SERVER",
   "@localLanDirectorServer": {
     "description": "Header for director server card"
@@ -1673,32 +1653,6 @@
         "example": "SocketException"
       }
     }
-  },
-  "leaderLockRequestsTitle": "LeaderLock: Musician Transition Requests",
-  "@leaderLockRequestsTitle": {
-    "description": "Header for incoming follower override requests"
-  },
-  "followerRequestedChange": "Follower requested section change",
-  "@followerRequestedChange": {
-    "description": "Subtitle for follower transition request"
-  },
-  "requestPrefix": "Request: {section}",
-  "@requestPrefix": {
-    "description": "Title for follower request item",
-    "placeholders": {
-      "section": {
-        "type": "String",
-        "example": "Chorus"
-      }
-    }
-  },
-  "jumpAction": "JUMP",
-  "@jumpAction": {
-    "description": "Button to immediately jump to section"
-  },
-  "clearQueueAction": "CLEAR QUEUE",
-  "@clearQueueAction": {
-    "description": "Button to clear queued live section"
   },
   "supabaseConfigExplanation": "Enter your Supabase project endpoint and anon public key to enable cloud sync.",
   "@supabaseConfigExplanation": {
@@ -4034,10 +3988,6 @@
   "@endSessionAction": {
     "description": "Ends the live sync session (stops hosting or disconnects)"
   },
-  "sectionChipNext": "NEXT",
-  "@sectionChipNext": {
-    "description": "Suffix on the queued section chip, after a middle dot"
-  },
   "endSessionConfirmTitle": "End the live session?",
   "@endSessionConfirmTitle": {
     "description": "Title of the dialog confirming End on the Live page"
@@ -4295,10 +4245,6 @@
   "@livePerfNext": {
     "description": "Transport: next section"
   },
-  "livePerfNextSong": "Next song",
-  "@livePerfNextSong": {
-    "description": "Transport: next song, once the chart has reached its end"
-  },
   "livePerfFinish": "Finish",
   "@livePerfFinish": {
     "description": "Transport: finish the set, on the last section"
@@ -4382,5 +4328,74 @@
   "barsPerLineLabel": "Bars per chart line",
   "@barsPerLineLabel": {
     "description": "Settings: how many bars one chart line lasts when auto-scrolling"
+  },
+  "livePerfFollowing": "Following {name}",
+  "@livePerfFollowing": {
+    "description": "Pill while a musician follows the director",
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "livePerfLookAround": "Look around",
+  "@livePerfLookAround": {
+    "description": "Follower button: stop following the director for a moment"
+  },
+  "livePerfBackToLive": "Back to live",
+  "@livePerfBackToLive": {
+    "description": "Follower button: catch up with the director again"
+  },
+  "livePerfDirectorLeft": "Director left",
+  "@livePerfDirectorLeft": {
+    "description": "Follower pill when the connection to the director dropped"
+  },
+  "livePerfWaiting": "Waiting for the director…",
+  "@livePerfWaiting": {
+    "description": "Follower view before the director has sent the set"
+  },
+  "livePerfWaitingBody": "The set appears here as soon as the director starts.",
+  "@livePerfWaitingBody": {
+    "description": "Follower view before the director has sent the set, explanation"
+  },
+  "livePerfTheDirector": "the director",
+  "@livePerfTheDirector": {
+    "description": "Used in \"Following the director\" when the director has no name"
+  },
+  "liveDirectorNext": "Director next",
+  "@liveDirectorNext": {
+    "description": "Caption of the banner that names what the director plays next"
+  },
+  "liveNowPerforming": "Now performing: {title}",
+  "@liveNowPerforming": {
+    "description": "Live tab card while this device is performing a set as director",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
+  "liveNowPerformingOpen": "Open performance",
+  "@liveNowPerformingOpen": {
+    "description": "Live tab button: back into the performance view"
+  },
+  "liveNowFollowing": "Following: {title}",
+  "@liveNowFollowing": {
+    "description": "Live tab card while this device follows a director",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
+  "liveNowFollowingOpen": "Open",
+  "@liveNowFollowingOpen": {
+    "description": "Live tab button: back into the follower view"
+  },
+  "liveUpdateRequired": "Update Battuta",
+  "@liveUpdateRequired": {
+    "description": "Live tab title when the director runs another Live protocol version"
+  },
+  "liveUpdateRequiredBody": "This session was started with a different version of Battuta. Update Battuta on both devices to follow it.",
+  "@liveUpdateRequiredBody": {
+    "description": "Live tab explanation of the update notice"
+  },
+  "livePerfSongUnavailable": "Song unavailable",
+  "@livePerfSongUnavailable": {
+    "description": "Title shown for a set song the director does not have and that has no name"
   }
 }

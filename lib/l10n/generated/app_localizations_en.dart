@@ -988,12 +988,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get assignMusician => 'Assign Musician';
 
   @override
-  String get triggerTestCue => 'Trigger Test Cue';
-
-  @override
-  String get approveJump => 'Approve Jump';
-
-  @override
   String get geminiApiKeySaved => 'Gemini API key saved securely.';
 
   @override
@@ -1121,15 +1115,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onStageNow => 'ON STAGE NOW';
 
   @override
-  String get introPreRoll => 'INTRO / PRE-ROLL';
-
-  @override
-  String get queuedNext => 'Queued Next:';
-
-  @override
-  String get waitingForCue => 'None (Waiting for cue)';
-
-  @override
   String get localLanDirectorServer => 'LOCAL LAN DIRECTOR SERVER';
 
   @override
@@ -1166,24 +1151,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String connectionFailed(String error) {
     return 'Connection failed: $error';
   }
-
-  @override
-  String get leaderLockRequestsTitle =>
-      'LeaderLock: Musician Transition Requests';
-
-  @override
-  String get followerRequestedChange => 'Follower requested section change';
-
-  @override
-  String requestPrefix(String section) {
-    return 'Request: $section';
-  }
-
-  @override
-  String get jumpAction => 'JUMP';
-
-  @override
-  String get clearQueueAction => 'CLEAR QUEUE';
 
   @override
   String get supabaseConfigExplanation =>
@@ -3461,9 +3428,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get endSessionAction => 'End';
 
   @override
-  String get sectionChipNext => 'NEXT';
-
-  @override
   String get endSessionConfirmTitle => 'End the live session?';
 
   @override
@@ -3665,9 +3629,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get livePerfNext => 'Next';
 
   @override
-  String get livePerfNextSong => 'Next song';
-
-  @override
   String get livePerfFinish => 'Finish';
 
   @override
@@ -3727,4 +3688,57 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get barsPerLineLabel => 'Bars per chart line';
+
+  @override
+  String livePerfFollowing(String name) {
+    return 'Following $name';
+  }
+
+  @override
+  String get livePerfLookAround => 'Look around';
+
+  @override
+  String get livePerfBackToLive => 'Back to live';
+
+  @override
+  String get livePerfDirectorLeft => 'Director left';
+
+  @override
+  String get livePerfWaiting => 'Waiting for the director…';
+
+  @override
+  String get livePerfWaitingBody =>
+      'The set appears here as soon as the director starts.';
+
+  @override
+  String get livePerfTheDirector => 'the director';
+
+  @override
+  String get liveDirectorNext => 'Director next';
+
+  @override
+  String liveNowPerforming(String title) {
+    return 'Now performing: $title';
+  }
+
+  @override
+  String get liveNowPerformingOpen => 'Open performance';
+
+  @override
+  String liveNowFollowing(String title) {
+    return 'Following: $title';
+  }
+
+  @override
+  String get liveNowFollowingOpen => 'Open';
+
+  @override
+  String get liveUpdateRequired => 'Update Battuta';
+
+  @override
+  String get liveUpdateRequiredBody =>
+      'This session was started with a different version of Battuta. Update Battuta on both devices to follow it.';
+
+  @override
+  String get livePerfSongUnavailable => 'Song unavailable';
 }

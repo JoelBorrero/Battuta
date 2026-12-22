@@ -96,7 +96,7 @@ class PerformanceSong {
 
 /// The ordered songs of one performance.
 class PerformancePlan {
-  const PerformancePlan(this.songs);
+  const PerformancePlan(this.songs, {this.title = ''});
 
   /// A performance of a single song (a one-song set).
   factory PerformancePlan.fromSong(Song song) => PerformancePlan([
@@ -106,7 +106,7 @@ class PerformancePlan {
       keyOverride: null,
       tempoOverride: null,
     ),
-  ]);
+  ], title: song.title);
 
   /// A performance of [setlist]. [songsById] holds the songs that exist on this
   /// device; items whose song is missing (or a tombstone) become "not on this
@@ -128,10 +128,13 @@ class PerformancePlan {
           ),
           null => _missing(item),
         },
-    ]);
+    ], title: setlist.title);
   }
 
   final List<PerformanceSong> songs;
+
+  /// The setlist's title, or the song's for a one-song performance.
+  final String title;
 
   bool get isEmpty => songs.isEmpty;
 
@@ -195,10 +198,18 @@ class PerformancePlan {
     );
   }
 
+  /// The item's own title, else its label; empty when it has neither.
+  static String _label(SetlistItem item) {
+    for (final text in [item.titleSnapshot, item.labelSnapshot]) {
+      if (text != null && text.trim().isNotEmpty) return text.trim();
+    }
+    return '';
+  }
+
   static PerformanceSong _missing(SetlistItem item) => PerformanceSong(
     itemId: item.id,
     songId: item.songId,
-    title: item.titleSnapshot ?? '',
+    title: _label(item),
     key: item.keyOverride ?? item.keySnapshot ?? '',
     semitones: 0,
     tempo: item.tempoOverride ?? 0,
@@ -208,7 +219,9 @@ class PerformancePlan {
 
   @override
   bool operator ==(Object other) {
-    if (other is! PerformancePlan || other.songs.length != songs.length) {
+    if (other is! PerformancePlan ||
+        other.title != title ||
+        other.songs.length != songs.length) {
       return false;
     }
     for (var i = 0; i < songs.length; i++) {
@@ -218,5 +231,5 @@ class PerformancePlan {
   }
 
   @override
-  int get hashCode => Object.hashAll(songs);
+  int get hashCode => Object.hash(title, Object.hashAll(songs));
 }

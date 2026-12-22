@@ -1,7 +1,7 @@
 /// Battuta — Live Stage Synchronization Riverpod Provider.
 ///
-/// Bridges [LiveSyncService] streams to reactive UI state for stage cue banners,
-/// director control bars, and live musician devices.
+/// Bridges [LiveSyncService] to reactive UI state: hosting, joining, and the
+/// director's published performance.
 library;
 
 import 'dart:async';
@@ -15,11 +15,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/bonsoir_session_discovery.dart';
 import '../../data/lan_address_resolver.dart';
 import '../../data/lan_websocket_sync_service.dart';
+import '../../domain/models/live_frames.dart';
 import '../../domain/models/live_join_address.dart';
 import '../../domain/models/live_session.dart';
-import '../../domain/models/sync_cue_payload.dart';
 import '../../domain/services/live_session_discovery.dart';
 import '../../domain/services/live_sync_service.dart';
+import 'live_follow_provider.dart';
 
 /// Model name of this device ("Pixel 8", "Joel's iPad"), or `null` when the
 /// platform has none to give. Replaced in tests through
@@ -90,10 +91,6 @@ class LiveSyncUiState {
   const LiveSyncUiState({
     this.status = LiveSyncStatus.disconnected,
     this.mode = LiveSyncMode.follower,
-    this.activeSectionId,
-    this.queuedSectionLabel,
-    this.activeCue,
-    this.pendingRequests = const [],
     this.serverPort,
     this.sessions = const [],
     this.searching = false,
@@ -104,14 +101,11 @@ class LiveSyncUiState {
     this.sessionName = '',
     this.followingAddress,
     this.pendingJoin,
+    this.performing,
   });
 
   final LiveSyncStatus status;
   final LiveSyncMode mode;
-  final String? activeSectionId;
-  final String? queuedSectionLabel;
-  final SyncCuePayload? activeCue;
-  final List<SyncCuePayload> pendingRequests;
   final int? serverPort;
 
   /// Sessions found nearby while browsing as a follower.
@@ -140,18 +134,20 @@ class LiveSyncUiState {
   /// page asks the user before leaving.
   final LiveJoinAddress? pendingJoin;
 
+  /// What this device performs as director: the set's title and the route of
+  /// its performance page. Set while that performance is open or minimized.
+  final ({String title, String route})? performing;
+
   bool get isReconnecting => status == LiveSyncStatus.reconnecting;
   bool get isConnected => status == LiveSyncStatus.connected;
   bool get isDirector => mode == LiveSyncMode.director;
 
+  /// This device hosts a running session.
+  bool get isHosting => isDirector && isConnected;
+
   LiveSyncUiState copyWith({
     LiveSyncStatus? status,
     LiveSyncMode? mode,
-    String? activeSectionId,
-    String? queuedSectionLabel,
-    SyncCuePayload? activeCue,
-    bool clearActiveCue = false,
-    List<SyncCuePayload>? pendingRequests,
     int? serverPort,
     bool clearServerPort = false,
     List<LiveSession>? sessions,
@@ -167,14 +163,12 @@ class LiveSyncUiState {
     bool clearFollowingAddress = false,
     LiveJoinAddress? pendingJoin,
     bool clearPendingJoin = false,
+    ({String title, String route})? performing,
+    bool clearPerforming = false,
   }) {
     return LiveSyncUiState(
       status: status ?? this.status,
       mode: mode ?? this.mode,
-      activeSectionId: activeSectionId ?? this.activeSectionId,
-      queuedSectionLabel: queuedSectionLabel ?? this.queuedSectionLabel,
-      activeCue: clearActiveCue ? null : (activeCue ?? this.activeCue),
-      pendingRequests: pendingRequests ?? this.pendingRequests,
       serverPort: clearServerPort ? null : (serverPort ?? this.serverPort),
       sessions: sessions ?? this.sessions,
       searching: searching ?? this.searching,
@@ -187,6 +181,7 @@ class LiveSyncUiState {
           ? null
           : (followingAddress ?? this.followingAddress),
       pendingJoin: clearPendingJoin ? null : (pendingJoin ?? this.pendingJoin),
+      performing: clearPerforming ? null : (performing ?? this.performing),
     );
   }
 
@@ -197,10 +192,6 @@ class LiveSyncUiState {
           runtimeType == other.runtimeType &&
           status == other.status &&
           mode == other.mode &&
-          activeSectionId == other.activeSectionId &&
-          queuedSectionLabel == other.queuedSectionLabel &&
-          activeCue == other.activeCue &&
-          listEquals(pendingRequests, other.pendingRequests) &&
           serverPort == other.serverPort &&
           listEquals(sessions, other.sessions) &&
           searching == other.searching &&
@@ -210,16 +201,13 @@ class LiveSyncUiState {
           issue == other.issue &&
           sessionName == other.sessionName &&
           followingAddress == other.followingAddress &&
-          pendingJoin == other.pendingJoin;
+          pendingJoin == other.pendingJoin &&
+          performing == other.performing;
 
   @override
   int get hashCode => Object.hash(
     status,
     mode,
-    activeSectionId,
-    queuedSectionLabel,
-    activeCue,
-    Object.hashAll(pendingRequests),
     serverPort,
     Object.hashAll(sessions),
     searching,
@@ -230,6 +218,7 @@ class LiveSyncUiState {
     sessionName,
     followingAddress,
     pendingJoin,
+    performing,
   );
 }
 
@@ -254,6 +243,9 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
   LiveSyncUiState build() {
     final service = ref.watch(liveSyncServiceProvider);
     final discovery = ref.read(liveSessionDiscoveryProvider);
+    // The follower's copy of the director's performance has to exist before
+    // the first frame arrives.
+    ref.read(liveFollowProvider);
 
     _listenToService(service);
 
@@ -269,12 +261,7 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
       _searchTimer?.cancel();
     });
 
-    return LiveSyncUiState(
-      status: service.status,
-      mode: service.mode,
-      activeSectionId: service.activeSectionId,
-      queuedSectionLabel: service.queuedSectionId,
-    );
+    return LiveSyncUiState(status: service.status, mode: service.mode);
   }
 
   void _listenToService(LiveSyncService service) {
@@ -294,39 +281,10 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
       }),
     );
 
-    _subs.add(
-      service.activeSectionStream.listen((sec) {
-        state = state.copyWith(activeSectionId: sec);
-      }),
-    );
-
-    _subs.add(
-      service.queuedSectionStream.listen((sec) {
-        state = state.copyWith(queuedSectionLabel: sec);
-      }),
-    );
-
     if (service is LanWebSocketSyncService) {
-      _subs.add(
-        service.cueStream.listen((cue) {
-          state = state.copyWith(
-            activeCue: cue,
-            queuedSectionLabel: cue.nextSectionLabel,
-          );
-        }),
-      );
-
       _subs.add(
         service.followersStream.listen((names) {
           state = state.copyWith(followers: names);
-        }),
-      );
-
-      _subs.add(
-        service.followerRequestStream.listen((req) {
-          state = state.copyWith(
-            pendingRequests: [...state.pendingRequests, req],
-          );
         }),
       );
     }
@@ -534,7 +492,7 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
       status: service.status,
       clearFollowingAddress: true,
       clearPendingJoin: true,
-      clearActiveCue: true,
+      clearPerforming: true,
       clearServerPort: true,
       clearJoinAddress: true,
       followers: const [],
@@ -552,42 +510,35 @@ class LiveSyncNotifier extends Notifier<LiveSyncUiState> {
     state = state.copyWith(mode: mode);
   }
 
-  Future<void> queueNextSection(String sectionId) async {
-    final service = ref.read(liveSyncServiceProvider);
-    await service.queueNextSection(sectionId);
-    state = state.copyWith(queuedSectionLabel: sectionId);
+  /// This device performs [title] as director; [route] opens its page.
+  /// Ignored unless the device hosts a session.
+  void beginPerforming({required String title, required String route}) {
+    if (!state.isHosting) return;
+    final next = (title: title, route: route);
+    if (state.performing != next) state = state.copyWith(performing: next);
   }
 
-  Future<void> jumpNowSection(String sectionId) async {
-    final service = ref.read(liveSyncServiceProvider);
-    await service.jumpNowSection(sectionId);
-    state = state.copyWith(activeSectionId: sectionId);
+  /// The performance is over (or closed for good).
+  void endPerforming() {
+    if (state.performing != null) state = state.copyWith(clearPerforming: true);
   }
 
-  void emitLookaheadCue({
-    required String songId,
-    required String currentSectionId,
-    required String nextSectionLabel,
-    required int currentMeasureIndex,
-    int lookaheadMeasures = 2,
-  }) {
-    final service = ref.read(liveSyncServiceProvider);
-    if (service is LanWebSocketSyncService) {
-      final cue = service.emitLookaheadCue(
-        songId: songId,
-        currentSectionId: currentSectionId,
-        nextSectionLabel: nextSectionLabel,
-        currentMeasureIndex: currentMeasureIndex,
-        lookaheadMeasures: lookaheadMeasures,
-      );
-      state = state.copyWith(
-        activeCue: cue,
-        queuedSectionLabel: nextSectionLabel,
-      );
-    }
+  /// Sends the set to the followers (and to the ones that join later). Does
+  /// nothing unless this device hosts a session.
+  void publishSession(LiveSessionFrame frame) {
+    if (!state.isHosting) return;
+    ref.read(liveSyncServiceProvider).publishSession(frame);
   }
 
-  void dismissCue() {
-    state = state.copyWith(clearActiveCue: true);
+  /// Sends where the director is; the service numbers the frame.
+  void publishPosition(LivePositionFrame frame) {
+    if (!state.isHosting) return;
+    ref.read(liveSyncServiceProvider).publishPosition(frame);
+  }
+
+  /// Sends what plays next.
+  void publishCue(LiveCueFrame frame) {
+    if (!state.isHosting) return;
+    ref.read(liveSyncServiceProvider).publishCue(frame);
   }
 }

@@ -13,20 +13,19 @@ import 'package:battuta/features/score/domain/entities/pitch.dart';
 import 'package:battuta/features/score/domain/entities/rhythmic_value.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
 import 'package:battuta/features/score/domain/services/post_mvp_interfaces.dart';
+import 'package:battuta/features/sync/domain/models/live_frames.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Test mock implementation of [LiveSyncService] demonstrating v1.1 extensibility.
 class MockLiveSyncService implements LiveSyncService {
   LiveSyncStatus _status = LiveSyncStatus.disconnected;
   LiveSyncMode _mode = LiveSyncMode.follower;
-  String? _activeSectionId;
-  String? _queuedSectionId;
 
   final _statusController = StreamController<LiveSyncStatus>.broadcast();
-  final _activeSectionController = StreamController<String>.broadcast();
-  final _queuedSectionController = StreamController<String>.broadcast();
+  final _frameController = StreamController<LiveFrame>.broadcast();
 
   final List<String> callLog = [];
+  int _seq = 0;
 
   @override
   LiveSyncStatus get status => _status;
@@ -38,16 +37,7 @@ class MockLiveSyncService implements LiveSyncService {
   LiveSyncMode get mode => _mode;
 
   @override
-  String? get activeSectionId => _activeSectionId;
-
-  @override
-  Stream<String> get activeSectionStream => _activeSectionController.stream;
-
-  @override
-  String? get queuedSectionId => _queuedSectionId;
-
-  @override
-  Stream<String> get queuedSectionStream => _queuedSectionController.stream;
+  Stream<LiveFrame> get frames => _frameController.stream;
 
   @override
   Future<void> connect(String host, int port, {String? token}) async {
@@ -69,36 +59,28 @@ class MockLiveSyncService implements LiveSyncService {
   }
 
   @override
-  Future<void> queueNextSection(
-    String sectionId, {
-    String? externalSyncId,
-  }) async {
-    callLog.add('queueNextSection($sectionId, $externalSyncId)');
-    _queuedSectionId = sectionId;
-    _queuedSectionController.add(sectionId);
+  void publishSession(LiveSessionFrame frame) {
+    callLog.add('publishSession(${frame.setlistTitle})');
+    _frameController.add(frame);
   }
 
   @override
-  Future<void> jumpNowSection(
-    String sectionId, {
-    String? externalSyncId,
-  }) async {
-    callLog.add('jumpNowSection($sectionId, $externalSyncId)');
-    _activeSectionId = sectionId;
-    _activeSectionController.add(sectionId);
-    _queuedSectionId = null;
+  LivePositionFrame publishPosition(LivePositionFrame frame) {
+    final numbered = frame.copyWith(seq: ++_seq);
+    callLog.add('publishPosition(${numbered.cueIndex}, ${numbered.seq})');
+    _frameController.add(numbered);
+    return numbered;
   }
 
   @override
-  Future<void> clearQueuedSection() async {
-    callLog.add('clearQueuedSection()');
-    _queuedSectionId = null;
+  void publishCue(LiveCueFrame frame) {
+    callLog.add('publishCue(${frame.label})');
+    _frameController.add(frame);
   }
 
   void dispose() {
     _statusController.close();
-    _activeSectionController.close();
-    _queuedSectionController.close();
+    _frameController.close();
   }
 }
 
@@ -300,28 +282,38 @@ void main() {
         },
       );
 
-      test('Supports Queue Next (amber) preview and Jump Now with ProPresenter UUIDs', () async {
+      test('Publishes the set, positions and cues as v2 frames', () async {
         syncService.setSyncMode(LiveSyncMode.director);
         expect(syncService.mode, LiveSyncMode.director);
 
-        // Queue Next
-        final queuedFuture = syncService.queuedSectionStream.first;
-        await syncService.queueNextSection(
-          'sec-chorus',
-          externalSyncId: 'pp7-uuid-chorus-1',
-        );
-        expect(await queuedFuture, 'sec-chorus');
-        expect(syncService.queuedSectionId, 'sec-chorus');
+        final heard = <LiveFrame>[];
+        final sub = syncService.frames.listen(heard.add);
+        addTearDown(sub.cancel);
 
-        // Jump Now
-        final activeFuture = syncService.activeSectionStream.first;
-        await syncService.jumpNowSection(
-          'sec-chorus',
-          externalSyncId: 'pp7-uuid-chorus-1',
+        syncService.publishSession(
+          const LiveSessionFrame(
+            directorName: 'Joel iPad',
+            setlistTitle: 'Sunday',
+            songs: [],
+          ),
         );
-        expect(await activeFuture, 'sec-chorus');
-        expect(syncService.activeSectionId, 'sec-chorus');
-        expect(syncService.queuedSectionId, isNull);
+        final sent = syncService.publishPosition(
+          const LivePositionFrame(
+            songIndex: 0,
+            cueIndex: 2,
+            scrolling: true,
+            speed: 1,
+            progress: 0.25,
+            seq: 0,
+          ),
+        );
+        syncService.publishCue(const LiveCueFrame('Coro'));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sent.seq, 1);
+        expect(heard, hasLength(3));
+        expect(heard[1], sent);
+        expect(heard[2], const LiveCueFrame('Coro'));
       });
     });
 

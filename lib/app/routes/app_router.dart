@@ -184,6 +184,13 @@ GoRouter appRouter(Ref ref) {
         ),
       ),
 
+      // A follower mirroring the director's performance: full screen too.
+      GoRoute(
+        path: AppRoutes.liveFollow,
+        name: 'liveFollow',
+        builder: (context, state) => const LivePerformancePage(follow: true),
+      ),
+
       // ── Shell for bottom navigation ────────────────────────────────
       ShellRoute(
         builder: (context, state, child) => ScaffoldWithNavBar(child: child),

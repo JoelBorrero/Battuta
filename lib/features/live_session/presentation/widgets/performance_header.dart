@@ -14,6 +14,7 @@ class PerformanceHeader extends StatelessWidget {
     required this.songCount,
     required this.nextText,
     required this.onClose,
+    this.fallbackTitle = '',
     super.key,
   });
 
@@ -27,6 +28,9 @@ class PerformanceHeader extends StatelessWidget {
   final String nextText;
   final VoidCallback onClose;
 
+  /// Shown when the song has no title (a song the director lacks).
+  final String fallbackTitle;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -34,7 +38,10 @@ class PerformanceHeader extends StatelessWidget {
     final title = [
       l10n?.livePerfSongOf(songNumber, songCount) ??
           'Song $songNumber of $songCount',
-      if (song.title.isNotEmpty) song.title,
+      if (song.title.isNotEmpty)
+        song.title
+      else if (fallbackTitle.isNotEmpty)
+        fallbackTitle,
       if (song.key.isNotEmpty) song.key,
     ].join(' · ');
     return Padding(

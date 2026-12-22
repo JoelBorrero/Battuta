@@ -4,6 +4,7 @@ library;
 import 'package:battuta/app/design_system/components/stage_surfaces.dart';
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/app/theme/battuta_brand.dart';
+import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/team/domain/entities/service_event.dart';
@@ -15,7 +16,6 @@ import 'package:battuta/features/team/presentation/widgets/service_form_dialog.d
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 class ServiceEventCard extends ConsumerWidget {
   const ServiceEventCard({
@@ -222,8 +222,11 @@ class ServiceEventCard extends ConsumerWidget {
                   ),
                   icon: const Icon(Icons.play_arrow, size: 18),
                   label: Text(l10n.livePerfGoLive),
-                  onPressed: () =>
-                      context.push(AppRoutes.performSetlist(event.setlistId!)),
+                  onPressed: () => startPerformance(
+                    context,
+                    ref,
+                    AppRoutes.performSetlist(event.setlistId!),
+                  ),
                 ),
               ),
             ],

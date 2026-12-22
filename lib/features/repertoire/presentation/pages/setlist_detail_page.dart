@@ -8,6 +8,7 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
@@ -339,8 +340,11 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
                   ),
                 _StartLiveBar(
                   hasSongs: loaded.items.isNotEmpty,
-                  onStart: () =>
-                      context.push(AppRoutes.performSetlist(loaded.id)),
+                  onStart: () => startPerformance(
+                    context,
+                    ref,
+                    AppRoutes.performSetlist(loaded.id),
+                  ),
                 ),
               ],
             ),

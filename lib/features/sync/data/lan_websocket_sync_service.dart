@@ -1,16 +1,16 @@
 /// Battuta — Local LAN WebSocket Live Stage Synchronization Service.
 ///
 /// Implements [LiveSyncService] using pure `dart:io` WebSockets and HTTP server.
-/// Features Director/Follower coordination, LeaderLock conflict resolution,
-/// and automatic 2-measure lookahead stage cue emissions.
+/// The director publishes the set, its position and what comes next
+/// (protocol v2, see `live_frames.dart`); followers receive them.
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../domain/models/live_frames.dart';
 import '../domain/models/live_join_address.dart';
-import '../domain/models/sync_cue_payload.dart';
 import '../domain/services/live_sync_service.dart';
 
 /// Why a follower could not join.
@@ -58,11 +58,17 @@ class LanWebSocketSyncService implements LiveSyncService {
 
   LiveSyncStatus _status = LiveSyncStatus.disconnected;
   LiveSyncMode _mode;
-  String? _activeSectionId;
-  String? _queuedSectionId;
 
+  /// Director: numbers the position frames it sends.
   int _sequenceNumber = 0;
+
+  /// Follower: the newest position frame heard on this socket.
   int _lastSeenSequenceNumber = -1;
+
+  /// Director: what a follower that joins now needs to catch up.
+  String? _lastSessionText;
+  String? _lastPositionText;
+  String? _lastCueText;
 
   HttpServer? _server;
   final List<WebSocket> _connectedClients = [];
@@ -72,13 +78,7 @@ class LanWebSocketSyncService implements LiveSyncService {
 
   final _followersController = StreamController<List<String>>.broadcast();
   final _statusController = StreamController<LiveSyncStatus>.broadcast();
-  final _activeSectionController = StreamController<String>.broadcast();
-  final _queuedSectionController = StreamController<String>.broadcast();
-  final _cueController = StreamController<SyncCuePayload>.broadcast();
-  final _followerRequestController =
-      StreamController<SyncCuePayload>.broadcast();
-
-  final List<SyncCuePayload> _pendingFollowerRequests = [];
+  final _frameController = StreamController<LiveFrame>.broadcast();
 
   @override
   LiveSyncStatus get status => _status;
@@ -90,27 +90,7 @@ class LanWebSocketSyncService implements LiveSyncService {
   LiveSyncMode get mode => _mode;
 
   @override
-  String? get activeSectionId => _activeSectionId;
-
-  @override
-  Stream<String> get activeSectionStream => _activeSectionController.stream;
-
-  @override
-  String? get queuedSectionId => _queuedSectionId;
-
-  @override
-  Stream<String> get queuedSectionStream => _queuedSectionController.stream;
-
-  /// Stream of full incoming stage cue payloads.
-  Stream<SyncCuePayload> get cueStream => _cueController.stream;
-
-  /// Stream of follower override requests queued by director's LeaderLock.
-  Stream<SyncCuePayload> get followerRequestStream =>
-      _followerRequestController.stream;
-
-  /// In-memory queue of pending follower transition requests held by director.
-  List<SyncCuePayload> get pendingFollowerRequests =>
-      List.unmodifiable(_pendingFollowerRequests);
+  Stream<LiveFrame> get frames => _frameController.stream;
 
   /// Current bound server port if director server is running, or null.
   int? get serverPort => _server?.port;
@@ -164,7 +144,17 @@ class LanWebSocketSyncService implements LiveSyncService {
   Future<void>? _hostTail;
 
   Future<int> _bindDirectorServer(Object? address, int port) async {
+    // Restarting the server (the app came back from the background) keeps
+    // what the director published, so followers that reconnect catch up.
+    final session = _lastSessionText;
+    final position = _lastPositionText;
+    final cue = _lastCueText;
+    final sequence = _sequenceNumber;
     await disconnect();
+    _lastSessionText = session;
+    _lastPositionText = position;
+    _lastCueText = cue;
+    _sequenceNumber = sequence;
     _mode = LiveSyncMode.director;
     _setStatus(LiveSyncStatus.connecting);
 
@@ -248,10 +238,12 @@ class LanWebSocketSyncService implements LiveSyncService {
     // A new socket may reach a relaunched director whose numbering starts
     // over, so nothing seen on the old one counts any more.
     _lastSeenSequenceNumber = -1;
-    _activeSectionId = null;
-    _queuedSectionId = null;
     _setStatus(LiveSyncStatus.connected);
-    _sendToDirector({'type': 'hello', 'deviceName': deviceName});
+    _sendToDirector({
+      'v': liveFrameVersion,
+      'type': 'hello',
+      'deviceName': deviceName,
+    });
 
     _clientSub = socket.listen(
       (dynamic data) => _handleFollowerIncomingMessage(data),
@@ -326,121 +318,38 @@ class LanWebSocketSyncService implements LiveSyncService {
       _server = null;
     }
 
-    _activeSectionId = null;
-    _queuedSectionId = null;
     _lastSeenSequenceNumber = -1;
+    _sequenceNumber = 0;
+    _lastSessionText = null;
+    _lastPositionText = null;
+    _lastCueText = null;
     _setStatus(LiveSyncStatus.disconnected);
   }
 
   @override
-  Future<void> queueNextSection(
-    String sectionId, {
-    String? externalSyncId,
-  }) async {
-    if (_mode == LiveSyncMode.director) {
-      _sequenceNumber++;
-      _queuedSectionId = sectionId;
-      _queuedSectionController.add(sectionId);
-
-      _broadcastJson({
-        'type': 'queue',
-        'sectionId': sectionId,
-        'externalSyncId': externalSyncId,
-        'sequenceNumber': _sequenceNumber,
-        'leaderTimestampMs': DateTime.now().millisecondsSinceEpoch,
-      });
-    } else {
-      // Follower attempting to queue next section -> sends request to director
-      _sendToDirector({
-        'type': 'follower_request',
-        'action': 'queue',
-        'sectionId': sectionId,
-        'externalSyncId': externalSyncId,
-        'timestampMs': DateTime.now().millisecondsSinceEpoch,
-      });
-    }
+  void publishSession(LiveSessionFrame frame) {
+    if (_mode != LiveSyncMode.director) return;
+    final text = LiveFrames.encode(frame);
+    _lastSessionText = text;
+    _broadcastText(text);
   }
 
   @override
-  Future<void> jumpNowSection(
-    String sectionId, {
-    String? externalSyncId,
-  }) async {
-    if (_mode == LiveSyncMode.director) {
-      _sequenceNumber++;
-      _activeSectionId = sectionId;
-      _activeSectionController.add(sectionId);
-
-      _broadcastJson({
-        'type': 'jump',
-        'sectionId': sectionId,
-        'externalSyncId': externalSyncId,
-        'sequenceNumber': _sequenceNumber,
-        'leaderTimestampMs': DateTime.now().millisecondsSinceEpoch,
-      });
-    } else {
-      // Follower attempting override -> LeaderLock sends request to director
-      _sendToDirector({
-        'type': 'follower_request',
-        'action': 'jump',
-        'sectionId': sectionId,
-        'externalSyncId': externalSyncId,
-        'timestampMs': DateTime.now().millisecondsSinceEpoch,
-      });
-    }
+  LivePositionFrame publishPosition(LivePositionFrame frame) {
+    final numbered = frame.copyWith(seq: ++_sequenceNumber);
+    if (_mode != LiveSyncMode.director) return numbered;
+    final text = LiveFrames.encode(numbered);
+    _lastPositionText = text;
+    _broadcastText(text);
+    return numbered;
   }
 
   @override
-  Future<void> clearQueuedSection() async {
-    if (_mode == LiveSyncMode.director) {
-      _sequenceNumber++;
-      _queuedSectionId = null;
-      _broadcastJson({
-        'type': 'clear_queue',
-        'sequenceNumber': _sequenceNumber,
-        'leaderTimestampMs': DateTime.now().millisecondsSinceEpoch,
-      });
-    }
-  }
-
-  /// Calculates and broadcasts an automatic 2-measure lookahead cue.
-  ///
-  /// For instance, if performing measure 14, [triggerMeasureIndex] resolves to 16.
-  SyncCuePayload emitLookaheadCue({
-    required String songId,
-    required String currentSectionId,
-    required String nextSectionLabel,
-    required int currentMeasureIndex,
-    int lookaheadMeasures = 2,
-  }) {
-    _sequenceNumber++;
-    final triggerMeasure = currentMeasureIndex + lookaheadMeasures;
-    final payload = SyncCuePayload(
-      songId: songId,
-      currentSectionId: currentSectionId,
-      nextSectionLabel: nextSectionLabel,
-      triggerMeasureIndex: triggerMeasure,
-      leaderTimestampMs: DateTime.now().millisecondsSinceEpoch,
-      sequenceNumber: _sequenceNumber,
-    );
-
-    _queuedSectionId = nextSectionLabel;
-    _queuedSectionController.add(nextSectionLabel);
-    _cueController.add(payload);
-
-    if (_mode == LiveSyncMode.director) {
-      _broadcastJson({'type': 'cue', 'payload': payload.toJson()});
-    }
-
-    return payload;
-  }
-
-  /// Helper to calculate lookahead trigger measure pure calculation.
-  static int calculateLookaheadMeasure(
-    int currentMeasureIndex, {
-    int lookaheadMeasures = 2,
-  }) {
-    return currentMeasureIndex + lookaheadMeasures;
+  void publishCue(LiveCueFrame frame) {
+    if (_mode != LiveSyncMode.director) return;
+    final text = LiveFrames.encode(frame);
+    _lastCueText = text;
+    _broadcastText(text);
   }
 
   void _setStatus(LiveSyncStatus newStatus) {
@@ -453,6 +362,15 @@ class LanWebSocketSyncService implements LiveSyncService {
   void _handleDirectorIncomingClient(WebSocket client) {
     _connectedClients.add(client);
     _followersController.add(followerNames);
+    // A late joiner gets the set and where the director is right away.
+    for (final text in [_lastSessionText, _lastPositionText, _lastCueText]) {
+      if (text == null) continue;
+      try {
+        client.add(text);
+      } catch (_) {
+        // Gone already; the close handler below cleans up.
+      }
+    }
 
     void dropped() {
       if (_connectedClients.remove(client)) {
@@ -481,21 +399,6 @@ class LanWebSocketSyncService implements LiveSyncService {
           _clientNames[sender] = name;
           _followersController.add(followerNames);
         }
-      } else if (type == 'follower_request') {
-        // LeaderLock conflict resolution: Follower override attempts are
-        // not executed directly on the live stage, but queued as requests.
-        final req = SyncCuePayload(
-          songId: (json['songId'] as String?) ?? '',
-          currentSectionId: (json['sectionId'] as String?) ?? '',
-          nextSectionLabel: 'REQUEST: ${json['action']}',
-          triggerMeasureIndex: 0,
-          leaderTimestampMs:
-              (json['timestampMs'] as num?)?.toInt() ??
-              DateTime.now().millisecondsSinceEpoch,
-          sequenceNumber: -1,
-        );
-        _pendingFollowerRequests.add(req);
-        _followerRequestController.add(req);
       }
     } catch (_) {
       // Ignore malformed client frames
@@ -503,48 +406,17 @@ class LanWebSocketSyncService implements LiveSyncService {
   }
 
   void _handleFollowerIncomingMessage(dynamic data) {
-    try {
-      final json = jsonDecode(data.toString()) as Map<String, dynamic>;
-      final type = json['type'] as String?;
-      final seq = json['sequenceNumber'] as int?;
-
-      // LeaderLock monotonic check: Reject out-of-order or stale messages
-      if (seq != null && seq <= _lastSeenSequenceNumber) {
-        return;
-      }
-      if (seq != null) {
-        _lastSeenSequenceNumber = seq;
-      }
-
-      if (type == 'cue') {
-        final payloadJson = json['payload'] as Map<String, dynamic>;
-        final payload = SyncCuePayload.fromJson(payloadJson);
-        if (payload.sequenceNumber <= _lastSeenSequenceNumber &&
-            _lastSeenSequenceNumber != payload.sequenceNumber) {
-          return;
-        }
-        _lastSeenSequenceNumber = payload.sequenceNumber;
-        _queuedSectionId = payload.nextSectionLabel;
-        _queuedSectionController.add(payload.nextSectionLabel);
-        _cueController.add(payload);
-      } else if (type == 'jump') {
-        final secId = json['sectionId'] as String;
-        _activeSectionId = secId;
-        _activeSectionController.add(secId);
-      } else if (type == 'queue') {
-        final secId = json['sectionId'] as String;
-        _queuedSectionId = secId;
-        _queuedSectionController.add(secId);
-      } else if (type == 'clear_queue') {
-        _queuedSectionId = null;
-      }
-    } catch (_) {
-      // Ignore malformed director frames
+    final frame = LiveFrames.decode(data.toString());
+    if (frame == null) return;
+    // A position older than one already heard is a late arrival.
+    if (frame is LivePositionFrame) {
+      if (frame.seq <= _lastSeenSequenceNumber) return;
+      _lastSeenSequenceNumber = frame.seq;
     }
+    if (!_frameController.isClosed) _frameController.add(frame);
   }
 
-  void _broadcastJson(Map<String, dynamic> data) {
-    final text = jsonEncode(data);
+  void _broadcastText(String text) {
     for (final client in _connectedClients) {
       try {
         client.add(text);
@@ -569,10 +441,7 @@ class LanWebSocketSyncService implements LiveSyncService {
   Future<void> dispose() async {
     await disconnect();
     await _statusController.close();
-    await _activeSectionController.close();
-    await _queuedSectionController.close();
-    await _cueController.close();
-    await _followerRequestController.close();
+    await _frameController.close();
     await _followersController.close();
   }
 }

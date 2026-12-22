@@ -4,7 +4,7 @@ library;
 import 'package:flutter/foundation.dart';
 
 /// Version of the Live wire protocol advertised over mDNS.
-const int liveProtocolVersion = 1;
+const int liveProtocolVersion = 2;
 
 /// mDNS service type of a hosted Live session.
 const String liveServiceType = '_battuta-live._tcp';
@@ -32,8 +32,8 @@ class LiveSession {
   final int port;
   final int protocolVersion;
 
-  /// Sessions from a newer, incompatible protocol are shown but not joinable.
-  bool get isCompatible => protocolVersion <= liveProtocolVersion;
+  /// Sessions from another protocol version are shown but not joinable.
+  bool get isCompatible => protocolVersion == liveProtocolVersion;
 
   @override
   bool operator ==(Object other) =>

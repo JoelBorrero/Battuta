@@ -21,7 +21,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// One song's chart. Give it a `ValueKey` of the song so each song starts at
 /// the top with its own scroll position.
 class PerformanceChart extends ConsumerStatefulWidget {
-  const PerformanceChart({required this.song, super.key});
+  const PerformanceChart({required this.song, this.follow = false, super.key});
+
+  /// Whether this chart shows a director's performance (the follower's
+  /// controller) instead of one this device leads.
+  final bool follow;
 
   /// The song to show; never a missing one.
   final PerformanceSong song;
@@ -36,6 +40,12 @@ class PerformanceChart extends ConsumerStatefulWidget {
 
 class _PerformanceChartState extends ConsumerState<PerformanceChart>
     with SingleTickerProviderStateMixin {
+  /// The controller of the performance this chart belongs to.
+  NotifierProvider<PerformanceController, PerformanceState> get _provider =>
+      widget.follow
+      ? followerControllerProvider
+      : performanceControllerProvider;
+
   final _scroll = ScrollController();
   late final AutoScrollController _auto;
   late List<GlobalKey> _keys;
@@ -51,20 +61,28 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
       scroll: _scroll,
       pointsPerSecond: _pointsPerSecond,
       onTick: _sync,
-      onEnd: () => ref.read(performanceControllerProvider.notifier).pause(),
+      onEnd: () => ref.read(_provider.notifier).pause(),
     );
     ref.listenManual(
-      performanceControllerProvider.select((s) => s.isScrolling),
+      _provider.select((s) => s.isScrolling),
       (_, playing) => playing ? _auto.start() : _auto.stop(),
       fireImmediately: true,
     );
-    ref.listenManual(
-      performanceControllerProvider.select((s) => s.navSerial),
-      (_, _) => _goToCue(animate: true),
-    );
+    ref.listenManual(_provider.select((s) => (s.navSerial, s.remoteSerial)), (
+      prev,
+      next,
+    ) {
+      if (prev == null || next.$1 != prev.$1) {
+        // The player (or the director) moved to a section.
+        _goToCue(animate: true);
+      } else {
+        // The director sent a position without changing section.
+        _correctDrift();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final cue = ref.read(performanceControllerProvider).cueIndex;
+      final cue = ref.read(_provider).cueIndex;
       if (cue > 0) {
         _goToCue(animate: false);
       } else {
@@ -126,23 +144,78 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
     return ramp + _topPadding <= settled ? ramp : top + 2 - settled;
   }
 
-  /// Follows the chart: the section at the reading line becomes current.
-  void _sync() {
-    if (!_scroll.hasClients || widget.song.cues.isEmpty) return;
-    final position = _scroll.position;
-    final line = _lineAt(position.pixels, position.viewportDimension);
+  /// The distance from the top of section [i] to the top of the next one (or
+  /// to its own bottom for the last), or `null` before layout.
+  double? _span(int i) {
+    final top = _top(i);
+    if (top == null) return null;
+    final next = i + 1 < _keys.length ? _top(i + 1) : null;
+    if (next != null) return next - top;
+    return _height(i);
+  }
+
+  /// The section at scroll offset [pixels] and how far through it (0 to 1)
+  /// the reading line is. Sizes differ between devices, so positions travel
+  /// as fractions of a section, never as pixels.
+  (int, double)? _placeAt(double pixels, double viewport) {
+    if (_keys.isEmpty) return null;
+    final line = _lineAt(pixels, viewport);
     var current = 0;
     for (var i = 0; i < _keys.length; i++) {
       final top = _top(i);
       if (top != null && top <= line + 0.5) current = i;
     }
-    ref.read(performanceControllerProvider.notifier).followScroll(current);
+    final top = _top(current);
+    final span = _span(current);
+    if (top == null || span == null || span <= 0) return (current, 0);
+    return (current, ((line - top) / span).clamp(0.0, 1.0));
+  }
+
+  /// Follows the chart: the section at the reading line becomes current.
+  void _sync() {
+    if (!_scroll.hasClients || widget.song.cues.isEmpty) return;
+    final position = _scroll.position;
+    final place = _placeAt(position.pixels, position.viewportDimension);
+    if (place == null) return;
+    final notifier = ref.read(_provider.notifier);
+    notifier.reportProgress(place.$2);
+    notifier.followScroll(place.$1);
+    _updateAtEnd();
+  }
+
+  /// A follower's chart drifts from the director's (different screens, a
+  /// stalled frame). It only snaps back when the gap is over half a line, so
+  /// the chart never twitches.
+  void _correctDrift() {
+    if (!_scroll.hasClients) return;
+    final s = ref.read(_provider);
+    if (!s.remote || !s.following) return;
+    final cue = s.cueIndex;
+    final top = _top(cue);
+    final span = _span(cue);
+    if (top == null || span == null || cue >= widget.song.cues.length) return;
+    final position = _scroll.position;
+    final place = _placeAt(position.pixels, position.viewportDimension);
+    if (place == null) return;
+    final lines = math.max(
+      1,
+      widget.song.cues[cue].isWholeSong
+          ? 1
+          : ScrollPace.lyricLineCount(widget.song.cues[cue].section.lyrics),
+    );
+    final drift = (place.$1 + place.$2) - (cue + s.remoteProgress);
+    if (drift.abs() <= 0.5 / lines) return;
+    final target = _offsetFor(
+      top + s.remoteProgress * span,
+      position.viewportDimension,
+    ).clamp(0.0, position.maxScrollExtent);
+    _scroll.jumpTo(target);
     _updateAtEnd();
   }
 
   /// Whether the last section is fully on screen.
   void _updateAtEnd() {
-    final notifier = ref.read(performanceControllerProvider.notifier);
+    final notifier = ref.read(_provider.notifier);
     if (!_scroll.hasClients || _keys.isEmpty) {
       notifier.setAtEnd(true);
       return;
@@ -159,16 +232,22 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
 
   Future<void> _goToCue({required bool animate}) async {
     if (!_scroll.hasClients) return;
-    final cue = ref.read(performanceControllerProvider).cueIndex;
+    final cue = ref.read(_provider).cueIndex;
     final top = _top(cue);
     if (top == null) return;
     final position = _scroll.position;
     // The cue's top sits just under the reading line, so following the scroll
     // agrees with where the player asked to be.
-    final target = cue == 0
+    // A follower lands where the director's reading line is within the cue.
+    final state = ref.read(_provider);
+    final progress = state.remote && state.following
+        ? state.remoteProgress
+        : 0.0;
+    final into = progress > 0 ? progress * (_span(cue) ?? 0) : 0.0;
+    final target = cue == 0 && into == 0
         ? 0.0
         : _offsetFor(
-            top,
+            top + into,
             position.viewportDimension,
           ).clamp(0.0, position.maxScrollExtent);
     final token = ++_navToken;
@@ -186,7 +265,7 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
     }
     if (!mounted || token != _navToken) return;
     _updateAtEnd();
-    if (wasPlaying || ref.read(performanceControllerProvider).isScrolling) {
+    if (wasPlaying || ref.read(_provider).isScrolling) {
       _auto.start();
     }
   }
@@ -201,20 +280,13 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
   double _pointsPerSecond() {
     if (!_scroll.hasClients || widget.song.cues.isEmpty) return 0;
     final prefs = ref.read(stagePreferencesProvider);
-    final speed = ref.read(performanceControllerProvider).speed;
+    final speed = ref.read(_provider).speed;
     final song = widget.song;
     final position = _scroll.position;
-    final line = _lineAt(position.pixels, position.viewportDimension);
-    var index = 0;
-    for (var i = 0; i < song.cues.length; i++) {
-      final top = _top(i);
-      if (top != null && top <= line + 0.5) index = i;
-    }
-    final top = _top(index);
-    final next = index + 1 < song.cues.length ? _top(index + 1) : null;
-    final height = _height(index);
-    if (top == null || (next == null && height == null)) return 0;
-    final span = next != null ? next - top : height!;
+    final index =
+        _placeAt(position.pixels, position.viewportDimension)?.$1 ?? 0;
+    final span = _span(index);
+    if (span == null) return 0;
     final cue = song.cues[index];
     final seconds = ScrollPace.sectionSeconds(
       lyricLines: cue.isWholeSong
@@ -239,8 +311,9 @@ class _PerformanceChartState extends ConsumerState<PerformanceChart>
   bool _onScroll(ScrollNotification notification) {
     if (notification is UserScrollNotification &&
         notification.direction != ScrollDirection.idle) {
-      // A hand on the chart takes over from the auto-scroll.
-      ref.read(performanceControllerProvider.notifier).pause();
+      // A hand on the chart takes over from the auto-scroll (and a follower
+      // stops following).
+      ref.read(_provider.notifier).userScrolled();
     } else if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
       _sync();

@@ -4,6 +4,7 @@ library;
 
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/team/domain/entities/service_event.dart';
@@ -11,7 +12,6 @@ import 'package:battuta/features/team/presentation/providers/calendar_providers.
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 /// Upcoming services shown at most; the rest are in the Calendar tab.
 const int _maxServices = 3;
@@ -74,8 +74,11 @@ class PerformanceStartCard extends ConsumerWidget {
                 key: ValueKey('live_start_service_${event.id}'),
                 title: event.title,
                 subtitle: _when(context, event),
-                onTap: () =>
-                    context.push(AppRoutes.performSetlist(event.setlistId!)),
+                onTap: () => startPerformance(
+                  context,
+                  ref,
+                  AppRoutes.performSetlist(event.setlistId!),
+                ),
               ),
           ],
           label(l10n?.livePerfHubSetlists ?? 'Setlists'),
@@ -94,7 +97,11 @@ class PerformanceStartCard extends ConsumerWidget {
                 subtitle: _songs(l10n, setlist),
                 onTap: setlist.items.isEmpty
                     ? null
-                    : () => context.push(AppRoutes.performSetlist(setlist.id)),
+                    : () => startPerformance(
+                        context,
+                        ref,
+                        AppRoutes.performSetlist(setlist.id),
+                      ),
               ),
         ],
       ),

@@ -994,12 +994,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get assignMusician => 'Asignar Músico';
 
   @override
-  String get triggerTestCue => 'Lanzar Señal de Prueba';
-
-  @override
-  String get approveJump => 'Aprobar Salto';
-
-  @override
   String get geminiApiKeySaved =>
       'Clave de API Gemini guardada de forma segura.';
 
@@ -1128,15 +1122,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onStageNow => 'EN ESCENARIO AHORA';
 
   @override
-  String get introPreRoll => 'INTRODUCCIÓN / PRE-ROLL';
-
-  @override
-  String get queuedNext => 'Siguiente en cola:';
-
-  @override
-  String get waitingForCue => 'Ninguna (Esperando señal)';
-
-  @override
   String get localLanDirectorServer => 'SERVIDOR DIRECTOR LAN LOCAL';
 
   @override
@@ -1173,25 +1158,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String connectionFailed(String error) {
     return 'Fallo al conectar: $error';
   }
-
-  @override
-  String get leaderLockRequestsTitle =>
-      'LeaderLock: Solicitudes de Transición de Músicos';
-
-  @override
-  String get followerRequestedChange =>
-      'El músico solicitó un cambio de sección';
-
-  @override
-  String requestPrefix(String section) {
-    return 'Solicitud: $section';
-  }
-
-  @override
-  String get jumpAction => 'SALTAR';
-
-  @override
-  String get clearQueueAction => 'LIMPIAR COLA';
 
   @override
   String get supabaseConfigExplanation =>
@@ -3486,9 +3452,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get endSessionAction => 'Terminar';
 
   @override
-  String get sectionChipNext => 'SIGUIENTE';
-
-  @override
   String get endSessionConfirmTitle => '¿Terminar la sesión en vivo?';
 
   @override
@@ -3694,9 +3657,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get livePerfNext => 'Siguiente';
 
   @override
-  String get livePerfNextSong => 'Siguiente canción';
-
-  @override
   String get livePerfFinish => 'Terminar';
 
   @override
@@ -3757,4 +3717,57 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get barsPerLineLabel => 'Compases por línea';
+
+  @override
+  String livePerfFollowing(String name) {
+    return 'Siguiendo a $name';
+  }
+
+  @override
+  String get livePerfLookAround => 'Mirar por mi cuenta';
+
+  @override
+  String get livePerfBackToLive => 'Volver al directo';
+
+  @override
+  String get livePerfDirectorLeft => 'El director se desconectó';
+
+  @override
+  String get livePerfWaiting => 'Esperando al director…';
+
+  @override
+  String get livePerfWaitingBody =>
+      'El repertorio aparece aquí en cuanto el director empieza.';
+
+  @override
+  String get livePerfTheDirector => 'el director';
+
+  @override
+  String get liveDirectorNext => 'Siguiente del director';
+
+  @override
+  String liveNowPerforming(String title) {
+    return 'Tocando ahora: $title';
+  }
+
+  @override
+  String get liveNowPerformingOpen => 'Abrir la interpretación';
+
+  @override
+  String liveNowFollowing(String title) {
+    return 'Siguiendo: $title';
+  }
+
+  @override
+  String get liveNowFollowingOpen => 'Abrir';
+
+  @override
+  String get liveUpdateRequired => 'Actualiza Battuta';
+
+  @override
+  String get liveUpdateRequiredBody =>
+      'Esta sesión se inició con otra versión de Battuta. Actualiza Battuta en ambos dispositivos para seguirla.';
+
+  @override
+  String get livePerfSongUnavailable => 'Canción no disponible';
 }

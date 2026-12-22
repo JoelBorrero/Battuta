@@ -1,23 +1,23 @@
 /// Battuta — Live Stage Synchronization Service Interface.
 ///
-/// Abstract contract for v1.1 live stage synchronization, supporting:
-/// - ProPresenter 7.9+ REST API integration
-/// - Local LAN multi-director WebSocket hub
-/// - 'Queue Next' (amber) preview and 'Jump Now' instant stage triggering
-/// - Section externalSyncId UUID mappings.
+/// Abstract contract for live stage synchronization: a director publishes the
+/// set and where it is, followers receive it. The LAN WebSocket hub implements
+/// it; an online relay can implement it later.
 library;
 
 import 'dart:async';
 
-/// Connection status to external stage presentation systems.
+import 'package:battuta/features/sync/domain/models/live_frames.dart';
+
+/// Connection status to the other devices of the session.
 enum LiveSyncStatus {
-  /// Not connected to any stage presentation system.
+  /// Not connected to any session.
   disconnected,
 
   /// Connection attempt in progress.
   connecting,
 
-  /// Actively synchronized with stage presentation software.
+  /// Actively synchronized.
   connected,
 
   /// Connection dropped; attempting automatic reconnection.
@@ -29,18 +29,18 @@ enum LiveSyncStatus {
 
 /// Synchronization mode for the local device.
 enum LiveSyncMode {
-  /// Follows the active director's live section and slide selection.
+  /// Follows the director's set and position.
   follower,
 
-  /// Controls the stage and broadcasts section transitions to follower devices.
+  /// Performs the set and publishes it to follower devices.
   director,
 }
 
-/// Abstract contract for v1.1 live stage presentation synchronization.
+/// Abstract contract for live stage synchronization.
 ///
 /// Designed to compile in pure Dart with zero external plugin dependencies.
 abstract class LiveSyncService {
-  /// Current connection status to stage presentation software.
+  /// Current connection status.
   LiveSyncStatus get status;
 
   /// Stream of connection status changes.
@@ -49,19 +49,12 @@ abstract class LiveSyncService {
   /// Current sync role (director or follower).
   LiveSyncMode get mode;
 
-  /// Active section ID currently being performed on stage.
-  String? get activeSectionId;
+  /// Frames the director sent, in order. A follower hears the `session` and
+  /// latest `position` as soon as it joins; stale `position` frames (older
+  /// `seq`) are dropped before they get here.
+  Stream<LiveFrame> get frames;
 
-  /// Stream of active section ID changes broadcast by the director.
-  Stream<String> get activeSectionStream;
-
-  /// Section ID currently queued for upcoming transition (amber preview).
-  String? get queuedSectionId;
-
-  /// Stream of queued section ID changes.
-  Stream<String> get queuedSectionStream;
-
-  /// Connects to stage software or local LAN sync hub at [host]:[port].
+  /// Connects to the director at [host]:[port].
   Future<void> connect(String host, int port, {String? token});
 
   /// Disconnects from the active session.
@@ -70,16 +63,14 @@ abstract class LiveSyncService {
   /// Sets whether this device operates as director or follower.
   void setSyncMode(LiveSyncMode mode);
 
-  /// Broadcasts a 'Queue Next' preview for [sectionId] (amber UI indicator).
-  ///
-  /// [externalSyncId] is the ProPresenter presentation group UUID if available.
-  Future<void> queueNextSection(String sectionId, {String? externalSyncId});
+  /// Sends the set to every follower, and to each one that joins later.
+  /// Director only.
+  void publishSession(LiveSessionFrame frame);
 
-  /// Broadcasts an immediate 'Jump Now' transition to [sectionId].
-  ///
-  /// [externalSyncId] is the ProPresenter presentation group UUID if available.
-  Future<void> jumpNowSection(String sectionId, {String? externalSyncId});
+  /// Sends the director's position (the service numbers it) and returns the
+  /// frame as sent. Director only.
+  LivePositionFrame publishPosition(LivePositionFrame frame);
 
-  /// Clears the currently queued section without transitioning.
-  Future<void> clearQueuedSection();
+  /// Sends what plays next. Director only.
+  void publishCue(LiveCueFrame frame);
 }

@@ -268,3 +268,18 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - Real-socket LAN widget tests (`tapping a nearby session joins it`, `follower reconnects after the director
   restarts`) flake under parallel load.
 - Widget tests can't catch device pace bugs (the Ahem font changes heights); re-time on a device after pace changes.
+
+## From 024: followers perform with the director
+- **Device check pending** (director + second device): the follower view opening on join, landing on the same line
+  across screen sizes and fonts, "Director left" and reconnect catch-up, iOS host restart after suspension, wake lock on
+  both devices.
+- A song edited while the director's performance page is closed is not resent until "Open performance"
+  (`live_performance_page.dart:77`): watch the plan from something that outlives the page while `performing` is set.
+- `joinAddress` keeps the old `performing` set (`live_sync_provider.dart:293`), so it can reappear and be published on
+  the next host. Clear it when joining.
+- Deleting the setlist being performed leaves its "Now performing" card; call `endPerforming()` when the plan is null.
+- No size cap on the session frame; cap or chunk it if sets grow.
+- A follow page left open after Leave would show a stale "Following" pill (unreachable today).
+- A director dragging the chart while paused sends nothing until the next move.
+- `device_preferences_test` "a late load never overwrites a choice made while loading" and `team_page_test` (roster)
+  each failed once in a full run and passed alone: timing flakes.
