@@ -106,24 +106,68 @@ class DriftSongRepository implements SongRepository {
     }
   }
 
+  /// The id a save of [songId] writes to, and the row there is now.
+  Future<(String, SongEntry?)> _saveTarget(
+    String songId,
+    String? account,
+  ) async {
+    Future<SongEntry?> stored(String id) => (db.select(
+      db.songs,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+
+    final id = await db.currentSongId(songId);
+    final existing = await stored(id);
+    // A rename is followed only to a song of this account: to anyone else
+    // the old id is free.
+    if (id != songId && (existing == null || _foreign(existing, account))) {
+      return (songId, await stored(songId));
+    }
+    return (id, existing);
+  }
+
+  @override
+  Future<Either<Failure, Song>> saveSongIfUnchanged(
+    Song song, {
+    required Song opened,
+  }) async {
+    try {
+      final account = _account;
+      return await db.transaction(() async {
+        final (_, existing) = await _saveTarget(song.id, account);
+        // A deleted song is saved again, and saveSong refuses a foreign one.
+        if (existing == null ||
+            existing.deletedAt != null ||
+            _foreign(existing, account)) {
+          return saveSong(song);
+        }
+        final stored = songFromRow(existing);
+        final next = keepStoredNames(song, opened: opened, stored: stored);
+        if (replacesNewerContent(
+          next,
+          opened: opened,
+          stored: stored,
+          account: account,
+        )) {
+          return Left(BackendErrorCode.songChanged.failure());
+        }
+        return saveSong(next);
+      });
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to save song "${song.id}": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
+
   @override
   Future<Either<Failure, Song>> saveSong(Song song) async {
     try {
       final account = _account;
       return await db.transaction(() async {
-        Future<SongEntry?> stored(String id) => (db.select(
-          db.songs,
-        )..where((t) => t.id.equals(id))).getSingleOrNull();
-
-        var id = await db.currentSongId(song.id);
-        var existing = await stored(id);
-        // A rename is followed only to a song of this account: to anyone else
-        // the old id is free.
-        if (id != song.id &&
-            (existing == null || _foreign(existing, account))) {
-          id = song.id;
-          existing = null;
-        }
+        final (id, existing) = await _saveTarget(song.id, account);
         if (existing != null && _foreign(existing, account)) {
           return Left(_notOwner(id));
         }

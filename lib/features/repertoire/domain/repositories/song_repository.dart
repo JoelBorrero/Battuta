@@ -11,7 +11,45 @@ library;
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart';
+import 'package:collection/collection.dart';
 import 'package:fpdart/fpdart.dart';
+
+/// [next] with the [stored] title and artist wherever it still has the ones of
+/// [opened]: they belong to the song, not to this version.
+Song keepStoredNames(Song next, {required Song opened, required Song stored}) =>
+    next.copyWith(
+      title: next.title.trim() == opened.title.trim()
+          ? stored.title
+          : next.title,
+      artist: next.artist.trim() == opened.artist.trim()
+          ? stored.artist
+          : next.artist,
+    );
+
+/// Whether saving [next] over [stored] would replace something the song got
+/// since [opened] was read. [next] has been through [keepStoredNames]. Sharing
+/// and sync stamps are not content.
+bool replacesNewerContent(
+  Song next, {
+  required Song opened,
+  required Song stored,
+  required String? account,
+}) {
+  const equality = DeepCollectionEquality();
+  bool lost(Object? Function(Song song) field) =>
+      !equality.equals(field(stored), field(opened)) &&
+      !equality.equals(field(stored), field(next));
+
+  return lost((s) => s.key) ||
+      lost((s) => s.tempo) ||
+      lost((s) => s.timeSignature) ||
+      lost((s) => s.sections) ||
+      lost((s) => s.tags) ||
+      lost((s) => s.notes) ||
+      // A save keeps the names it cannot change.
+      stored.canEditTitleBy(account) &&
+          (lost((s) => s.title) || lost((s) => s.artist));
+}
 
 /// Abstract interface for song CRUD and query operations.
 ///
@@ -33,6 +71,15 @@ abstract class SongRepository {
   /// Returns the saved [Song] (which may include server-assigned fields)
   /// on success.
   Future<Either<Failure, Song>> saveSong(Song song);
+
+  /// [saveSong] for a page that was filled with [opened]. Fails with
+  /// `song_changed`, writing nothing, when the stored song got something since
+  /// that [song] would replace. A title or artist the page did not change stays
+  /// as stored. A song that is not stored any more is saved.
+  Future<Either<Failure, Song>> saveSongIfUnchanged(
+    Song song, {
+    required Song opened,
+  });
 
   /// Changes who can see an owned version: its [label], [visibility] and the
   /// organizations it is shared with. Works offline: the next sync pushes the

@@ -1,10 +1,14 @@
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
 
 void main() {
   late AppDatabase db;
@@ -51,6 +55,112 @@ void main() {
       updatedAt: now,
     );
   }
+
+  group('saveSongIfUnchanged', () {
+    Future<Song> store(Song song) async =>
+        (await repository.saveSong(song))
+            .getOrElse((f) => throw StateError(f.message));
+
+    Future<SongEntry> row(String id) =>
+        (db.select(db.songs)..where((t) => t.id.equals(id))).getSingle();
+
+    BackendErrorCode? refusal(Either<Failure, Song> result) =>
+        result.getLeft().toNullable()?.errorCode;
+
+    test('refuses over newer content and leaves the row as it was', () async {
+      final opened = await store(createSampleSong());
+      await store(opened.copyWith(key: 'G'));
+      final before = await row(opened.id);
+
+      final result = await repository.saveSongIfUnchanged(
+        opened.copyWith(tempo: 99),
+        opened: opened,
+      );
+
+      expect(refusal(result), BackendErrorCode.songChanged);
+      expect(await row(opened.id), before);
+    });
+
+    test('saves when what changed is what it would write', () async {
+      final opened = await store(createSampleSong());
+      await store(opened.copyWith(key: 'G'));
+
+      final result = await repository.saveSongIfUnchanged(
+        opened.copyWith(key: 'G', tempo: 99),
+        opened: opened,
+      );
+
+      expect(result.isRight(), isTrue);
+      expect((await row(opened.id)).tempo, 99);
+    });
+
+    test('keeps the stored names it was not asked to change', () async {
+      final opened = await store(createSampleSong());
+      await store(opened.copyWith(title: 'Renamed', artist: 'Other'));
+
+      await repository.saveSongIfUnchanged(
+        opened.copyWith(artist: 'Mine'),
+        opened: opened.copyWith(artist: 'Other'),
+      );
+
+      final saved = await row(opened.id);
+      expect(saved.title, 'Renamed');
+      expect(saved.artist, 'Mine');
+    });
+
+    test('follows the id the first sync gave the song', () async {
+      final opened = await store(createSampleSong());
+      await (db.update(db.songs)..where((t) => t.id.equals(opened.id))).write(
+        const SongsCompanion(id: Value('server-id'), key: Value('G')),
+      );
+      db.renamedSongIds[opened.id] = 'server-id';
+
+      final refused = await repository.saveSongIfUnchanged(
+        opened.copyWith(tempo: 99),
+        opened: opened,
+      );
+      expect(refusal(refused), BackendErrorCode.songChanged);
+
+      final saved = await repository.saveSongIfUnchanged(
+        opened.copyWith(key: 'G', tempo: 99),
+        opened: opened,
+      );
+      expect(
+        saved.getOrElse((f) => throw StateError(f.message)).id,
+        'server-id',
+      );
+      expect(await db.select(db.songs).get(), hasLength(1));
+    });
+
+    test('saves a deleted song again', () async {
+      final opened = await store(createSampleSong());
+      await (db.update(db.songs)..where((t) => t.id.equals(opened.id))).write(
+        SongsCompanion(deletedAt: Value(DateTime.now()), key: const Value('G')),
+      );
+
+      final result = await repository.saveSongIfUnchanged(
+        opened,
+        opened: opened,
+      );
+
+      expect(result.isRight(), isTrue);
+      expect((await row(opened.id)).deletedAt, isNull);
+    });
+
+    test('a song that is not mine is refused as not mine', () async {
+      final opened = await store(createSampleSong());
+      await (db.update(db.songs)..where((t) => t.id.equals(opened.id))).write(
+        const SongsCompanion(ownerId: Value('u-x'), key: Value('G')),
+      );
+
+      final result = await repository.saveSongIfUnchanged(
+        opened.copyWith(tempo: 99),
+        opened: opened,
+      );
+
+      expect(refusal(result), BackendErrorCode.notOwner);
+    });
+  });
 
   group('DriftSongRepository (Offline Airplane Mode)', () {
     test('starts with empty song table', () async {

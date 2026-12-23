@@ -54,6 +54,14 @@ void main() {
       }
     });
 
+    test('the refusal of an overwriting song save is client side', () {
+      expect(
+        BackendErrorCode.documented,
+        isNot(contains(BackendErrorCode.songChanged)),
+      );
+      expect(BackendErrorCode.songChanged.failure(), isA<ServerFailure>());
+    });
+
     test('unknown or null messages map to unknown and never throw', () {
       expect(BackendErrorCode.fromMessage('something odd'), BackendErrorCode.unknown);
       expect(BackendErrorCode.fromMessage(null), BackendErrorCode.unknown);

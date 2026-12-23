@@ -9,11 +9,15 @@ import 'dart:async';
 
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/domain/entities/musical_key.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/song_changed_dialog.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_editor_section_card.dart';
 import 'package:battuta/features/sharing/domain/entities/song_suggestion.dart';
 import 'package:battuta/features/sharing/presentation/widgets/move_to_song_sheet.dart';
@@ -61,6 +65,10 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
   bool _initialized = false;
   bool _isSaving = false;
   Song? _originalSong;
+
+  /// The song that filled the form: a save replaces nothing newer than it
+  /// without asking. A move refreshes [_originalSong] but only the names here.
+  Song? _openedSong;
 
   /// The existing song a new version is attached to (picked from the
   /// suggestions); null keeps what was typed as a new song.
@@ -124,6 +132,7 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
     if (_initialized) return;
     _initialized = true;
     _originalSong = song;
+    _openedSong = song;
 
     _titleController.text = song.title;
     _artistController.text = song.artist;
@@ -353,9 +362,43 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
     if (moved == null || !mounted) return;
     setState(() {
       _originalSong = moved;
+      _openedSong = _openedSong?.copyWith(
+        title: moved.title,
+        artist: moved.artist,
+      );
       _titleController.text = moved.title;
       _artistController.text = moved.artist;
     });
+  }
+
+  /// Saves [song] over the one the form was filled with, asking first when that
+  /// would replace something newer. After Cancel it returns that refusal.
+  Future<Failure?> _updateAsking(Song song) async {
+    final opened = _openedSong;
+    final notifier = ref.read(repertoireProvider.notifier);
+    final repository = ref.read(songRepositoryProvider);
+    var failure = await notifier.updateSong(song, opened: opened);
+    var base = opened;
+    while (failure?.errorCode == BackendErrorCode.songChanged &&
+        opened != null &&
+        mounted) {
+      final read = await repository.getSongById(song.id);
+      final error = read.getLeft().toNullable();
+      if (error != null &&
+          error.errorCode != BackendErrorCode.versionNotFound) {
+        return error;
+      }
+      final stored = read.toNullable();
+      if (stored != null) {
+        if (!mounted || !await askReplaceSong(context)) return failure;
+        base = stored;
+      }
+      failure = await notifier.updateSong(
+        keepStoredNames(song, opened: opened, stored: base!),
+        opened: base,
+      );
+    }
+    return failure;
   }
 
   Future<void> _saveSong() async {
@@ -425,10 +468,11 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
         songCreatorId: _linked?.createdBy,
       );
 
-      final notifier = ref.read(repertoireProvider.notifier);
       final failure = widget.songId != null
-          ? await notifier.updateSong(song)
-          : await notifier.addSong(song);
+          ? await _updateAsking(song)
+          : await ref.read(repertoireProvider.notifier).addSong(song);
+      // Cancelled: the form stays as it was typed.
+      if (failure?.errorCode == BackendErrorCode.songChanged) return;
       if (failure != null) {
         if (mounted && l10n != null) {
           ScaffoldMessenger.of(context).showSnackBar(

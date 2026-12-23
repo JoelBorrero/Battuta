@@ -261,8 +261,11 @@ class Repertoire extends _$Repertoire {
 
   /// Updates an existing [song] in the repertoire.
   ///
-  /// Replaces the song with a matching [Song.id] in the local state.
-  Future<Failure?> updateSong(Song song) => _write(song, isNew: false);
+  /// Replaces the song with a matching [Song.id] in the local state. With
+  /// [opened], the song the page was filled with, nothing newer is replaced:
+  /// see [SongRepository.saveSongIfUnchanged].
+  Future<Failure?> updateSong(Song song, {Song? opened}) =>
+      _write(song, isNew: false, opened: opened);
 
   /// Removes the song with the given [songId] from the repertoire.
   ///
@@ -329,7 +332,11 @@ class Repertoire extends _$Repertoire {
 
   /// Saves [song], touching only its own entry in the list: other writes may
   /// be under way, and a failed one must not undo them.
-  Future<Failure?> _write(Song song, {required bool isNew}) async {
+  Future<Failure?> _write(
+    Song song, {
+    required bool isNew,
+    Song? opened,
+  }) async {
     final repository = ref.read(songRepositoryProvider);
     // `null`: the list is not loaded, so it is reloaded instead of patched.
     final songs = state.value;
@@ -344,8 +351,10 @@ class Repertoire extends _$Repertoire {
 
     Song? saved;
     Failure? error;
-    (await repository.saveSong(song))
-        .fold((failure) => error = failure, (value) => saved = value);
+    final result = opened == null
+        ? await repository.saveSong(song)
+        : await repository.saveSongIfUnchanged(song, opened: opened);
+    result.fold((failure) => error = failure, (value) => saved = value);
     if (!ref.mounted) return error;
     if (songs == null) {
       ref.invalidateSelf();

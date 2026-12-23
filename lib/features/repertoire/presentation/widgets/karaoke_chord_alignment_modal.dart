@@ -20,11 +20,15 @@ class KaraokeChordAlignmentModal extends StatefulWidget {
   const KaraokeChordAlignmentModal({
     required this.song,
     required this.section,
+    required this.onSave,
     super.key,
   });
 
   final Song song;
   final SongSection section;
+
+  /// Saves the aligned lyrics. The sheet closes only when it answers `true`.
+  final Future<bool> Function(String lyrics) onSave;
 
   @override
   State<KaraokeChordAlignmentModal> createState() =>
@@ -40,6 +44,7 @@ class _KaraokeChordAlignmentModalState
   int _selectedTab = 0; // 0: Visual Tap / Karaoke, 1: ChordPro Text
   String? _selectedChord;
   bool _isEraserActive = false;
+  bool _isSaving = false;
 
   // Live Karaoke Cue Mode state
   bool _isCueActive = false;
@@ -240,10 +245,13 @@ class _KaraokeChordAlignmentModalState
     _onWordTapped(_cueLineIndex, _cueTokenIndex);
   }
 
-  void _saveAndClose() {
-    final chordProResult = ChordLyricsParser.toChordPro(_lines);
-    final updatedSection = widget.section.copyWith(lyrics: chordProResult);
-    Navigator.of(context).pop(updatedSection);
+  Future<void> _saveAndClose() async {
+    setState(() => _isSaving = true);
+    final saved = await widget.onSave(ChordLyricsParser.toChordPro(_lines));
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+    // Not current: it was dismissed while the save ran.
+    if (saved && ModalRoute.of(context)!.isCurrent) Navigator.of(context).pop();
   }
 
   @override
@@ -383,7 +391,7 @@ class _KaraokeChordAlignmentModalState
                   ),
                   icon: const Icon(Icons.check, size: 18),
                   label: Text(l10n?.save ?? 'Save Alignment'),
-                  onPressed: _saveAndClose,
+                  onPressed: _isSaving ? null : _saveAndClose,
                 ),
               ],
             ),

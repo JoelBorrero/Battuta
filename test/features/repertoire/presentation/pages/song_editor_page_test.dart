@@ -1,16 +1,22 @@
 import 'package:battuta/app/theme/battuta_brand.dart';
+import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart';
 import 'package:battuta/features/repertoire/presentation/pages/song_editor_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/sharing/domain/entities/song_suggestion.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../../support/open_song_harness.dart';
 
 void main() {
   late InMemorySongRepository repository;
@@ -448,5 +454,307 @@ void main() {
         expect(find.text('The falling leaves...'), findsNWidgets(2));
       },
     );
+  });
+
+  _changedWhileOpen();
+}
+
+/// The editor over a song that a sync changed while it was open.
+void _changedWhileOpen() {
+  group('a song that changed while the editor was open', () {
+    late OpenSongHarness h;
+
+    setUp(() => h = OpenSongHarness());
+
+    Finder field(String text) => find.widgetWithText(TextFormField, text);
+
+    Future<void> openEditor(WidgetTester tester, [Song? song]) async {
+      await h.store(song ?? openSong());
+      await h.open(tester, '/repertoire/s1/edit');
+    }
+
+    Future<void> save(WidgetTester tester) => tester.tap(find.text('Save'));
+
+    Future<void> cancel(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await untilGone(tester, find.text(songChangedQuestion));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> replace(WidgetTester tester) async {
+      await tester.tap(find.text(replaceWithMine));
+      await until(tester, find.text('home'));
+      await untilGone(tester, find.byType(SongEditorPage));
+    }
+
+    /// Saved without a question: the editor closes.
+    Future<void> closes(WidgetTester tester) async {
+      await until(tester, find.text('home'));
+      await untilGone(tester, find.byType(SongEditorPage));
+      expect(find.text(songChangedQuestion), findsNothing);
+    }
+
+    testWidgets('newer chords and lyrics: asks, and Cancel writes nothing and '
+        'keeps what was typed, every time', (tester) async {
+      await openEditor(tester);
+      await tester.enterText(field('old words'), 'my words');
+      await h.arrive(newerChart);
+      final arrived = await h.row();
+
+      for (var i = 0; i < 2; i++) {
+        await save(tester);
+        await until(tester, find.text(songChangedQuestion));
+        await cancel(tester);
+        expect(await h.row(), arrived);
+        expect(field('my words'), findsOneWidget);
+      }
+    });
+
+    testWidgets('Replace with mine saves the song as on screen', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await tester.enterText(field('old words'), 'my words');
+      await h.arrive(newerChart);
+
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+      await replace(tester);
+
+      final section = (await h.stored()).sections.single;
+      expect(section.lyrics, 'my words');
+      expect([for (final c in section.chords) c.root], ['C', 'G']);
+    });
+
+    for (final (what, change) in <(String, Song Function(Song))>[
+      ('the tempo', (s) => s.copyWith(tempo: 100)),
+      ('the tags', (s) => s.copyWith(tags: ['pop'])),
+      ('the notes', (s) => s.copyWith(notes: 'capo 2')),
+      ('the key', (s) => s.copyWith(key: 'A')),
+      ('the time signature', (s) => s.copyWith(timeSignature: (3, 4))),
+    ]) {
+      testWidgets('only $what changed: asks', (tester) async {
+        await openEditor(tester);
+        await h.arrive(change);
+        final arrived = await h.row();
+
+        await save(tester);
+        await until(tester, find.text(songChangedQuestion));
+        await cancel(tester);
+        expect(await h.row(), arrived);
+      });
+    }
+
+    testWidgets('a second change while the question is open asks again', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await h.arrive(newerChart);
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+
+      await h.arrive((s) => s.copyWith(tempo: 100));
+      final arrived = await h.row();
+      await replaceAndBeAskedAgain(tester);
+      expect(await h.row(), arrived);
+
+      await replace(tester);
+      expect((await h.stored()).tempo, 90);
+    });
+
+    testWidgets('after Move to another song, lyrics that arrived before the '
+        'move are still asked about', (tester) async {
+      h.sharing.suggestions = const [
+        SongSuggestion(
+          songWorkId: 'work-2',
+          title: 'Hotel California (live)',
+          artist: 'Eagles',
+          createdBy: 'u-x',
+          versionCount: 2,
+        ),
+      ];
+      await openEditor(tester, openSong(songWorkId: 'work-1'));
+      await h.arrive(newerChart);
+
+      await tester.tap(find.byKey(const ValueKey('editor_move_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hotel California (live)').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('move_confirm_btn')));
+      await tester.pumpAndSettle();
+      expect((await h.stored()).songWorkId, 'work-2');
+      final moved = await h.row();
+
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+      await cancel(tester);
+      expect(await h.row(), moved);
+    });
+
+    testWidgets('a move alone is not asked about', (tester) async {
+      h.sharing.suggestions = const [
+        SongSuggestion(
+          songWorkId: 'work-2',
+          title: 'Hotel California (live)',
+          artist: 'Eagles',
+          createdBy: 'u-x',
+          versionCount: 2,
+        ),
+      ];
+      await openEditor(tester, openSong(songWorkId: 'work-1'));
+
+      await tester.tap(find.byKey(const ValueKey('editor_move_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hotel California (live)').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('move_confirm_btn')));
+      await tester.pumpAndSettle();
+
+      await save(tester);
+      await closes(tester);
+      expect((await h.stored()).title, 'Hotel California (live)');
+    });
+
+    testWidgets('a first push onto a song with another spelling: no question, '
+        'the song keeps its title', (tester) async {
+      await openEditor(tester, openSong(title: 'hotel california'));
+      await h.arrive(
+        (s) => s.copyWith(title: 'Hotel California', songCreatorId: 'u-x'),
+      );
+
+      await tester.enterText(field('old words'), 'my words');
+      await save(tester);
+      await closes(tester);
+
+      final stored = await h.stored();
+      expect(stored.title, 'Hotel California');
+      expect(stored.sections.single.lyrics, 'my words');
+    });
+
+    testWidgets('the creator renames the song: no question, the new name is '
+        'kept', (tester) async {
+      await h.store(openSong(), creator: 'u-x');
+      await h.open(tester, '/repertoire/s1/edit');
+      await h.arrive(
+        (s) => s.copyWith(title: 'Hotel California 77', artist: 'The Eagles'),
+      );
+
+      await save(tester);
+      await closes(tester);
+      final stored = await h.stored();
+      expect(stored.title, 'Hotel California 77');
+      expect(stored.artist, 'The Eagles');
+    });
+
+    testWidgets('my own rename on another device: no question, it is kept', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await h.arrive((s) => s.copyWith(title: 'Their name'));
+
+      await save(tester);
+      await closes(tester);
+      expect((await h.stored()).title, 'Their name');
+    });
+
+    testWidgets('I renamed it here and on another device: asks', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await tester.enterText(
+        find.byKey(const Key('song_title_field')),
+        'My name',
+      );
+      await h.arrive((s) => s.copyWith(title: 'Their name'));
+      final arrived = await h.row();
+
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+      await cancel(tester);
+      expect(await h.row(), arrived);
+
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+      await replace(tester);
+      expect((await h.stored()).title, 'My name');
+    });
+
+    testWidgets('Replace keeps a new name that I did not type over', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await h.arrive(
+        (s) => newerChart(s).copyWith(title: 'Hotel California 77'),
+      );
+
+      await save(tester);
+      await until(tester, find.text(songChangedQuestion));
+      await replace(tester);
+
+      final stored = await h.stored();
+      expect(stored.title, 'Hotel California 77');
+      expect(stored.sections.single.lyrics, 'old words');
+    });
+
+    testWidgets('the same edit on both devices is not asked about', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await tester.enterText(field('old words'), 'the same words');
+      await h.arrive(
+        (s) => s.copyWith(
+          sections: [s.sections.single.copyWith(lyrics: 'the same words')],
+        ),
+      );
+
+      await save(tester);
+      await closes(tester);
+    });
+
+    testWidgets('only a push and a sharing change: no question', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await h.arrive(
+        (s) => s.copyWith(visibility: SongVisibility.public, label: 'Live'),
+      );
+
+      await tester.enterText(field('old words'), 'my words');
+      await save(tester);
+      await closes(tester);
+      expect((await h.stored()).sections.single.lyrics, 'my words');
+    });
+
+    testWidgets('a rename of the id by the first sync: no question', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await (h.db.update(h.db.songs)..where((t) => t.id.equals('s1'))).write(
+        const SongsCompanion(id: Value('server-id')),
+      );
+      h.db.renamedSongIds['s1'] = 'server-id';
+
+      await tester.enterText(field('old words'), 'my words');
+      await save(tester);
+      await closes(tester);
+      expect((await h.stored('server-id')).sections.single.lyrics, 'my words');
+    });
+
+    testWidgets('nothing changed at all: no question', (tester) async {
+      await openEditor(tester);
+      await save(tester);
+      await closes(tester);
+    });
+
+    testWidgets('a song deleted elsewhere is saved again without a question', (
+      tester,
+    ) async {
+      await openEditor(tester);
+      await (h.db.delete(h.db.songs)..where((t) => t.id.equals('s1'))).go();
+
+      await save(tester);
+      await closes(tester);
+      expect((await h.stored()).sections.single.lyrics, 'old words');
+    });
   });
 }

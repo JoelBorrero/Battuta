@@ -1,3 +1,4 @@
+import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -171,5 +172,29 @@ void main() {
 
       await subscription.cancel();
     });
+  });
+
+  test('saveSongIfUnchanged refuses over newer content and saves over its '
+      'own', () async {
+    final repository = InMemorySongRepository();
+    final opened = (await repository.getSongById('song-1'))
+        .getOrElse((f) => throw StateError(f.message));
+    await repository.saveSong(opened.copyWith(key: 'A', title: 'Renamed'));
+
+    final refused = await repository.saveSongIfUnchanged(
+      opened.copyWith(key: 'B'),
+      opened: opened,
+    );
+    expect(
+      refused.getLeft().toNullable()?.errorCode,
+      BackendErrorCode.songChanged,
+    );
+
+    final saved = await repository.saveSongIfUnchanged(
+      opened.copyWith(key: 'A', tempo: 99),
+      opened: opened,
+    );
+    final song = saved.getOrElse((f) => throw StateError(f.message));
+    expect((song.tempo, song.title), (99, 'Renamed'));
   });
 }

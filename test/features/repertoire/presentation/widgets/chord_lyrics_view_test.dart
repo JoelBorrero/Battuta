@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -43,7 +45,7 @@ void main() {
     required Song song,
     int transpositionSemitones = 0,
     SongViewMode viewMode = SongViewMode.both,
-    ValueChanged<Song>? onSongUpdated,
+    Future<bool> Function(Song, int, String)? onSaveAlignment,
     double chartTextScale = 1.0,
     bool preferSharps = true,
   }) {
@@ -58,7 +60,7 @@ void main() {
             viewMode: viewMode,
             chartTextScale: chartTextScale,
             preferSharps: preferSharps,
-            onSongUpdated: onSongUpdated ?? (_) {},
+            onSaveAlignment: onSaveAlignment ?? (_, _, _) async => true,
           ),
         ),
       ),
@@ -196,7 +198,7 @@ void main() {
                 song: testSong,
                 transpositionSemitones: 0,
                 viewMode: SongViewMode.both,
-                onSongUpdated: (_) {},
+                onSaveAlignment: (_, _, _) async => true,
               ),
             ),
           ),
@@ -222,7 +224,7 @@ void main() {
                   song: testSong,
                   transpositionSemitones: 0,
                   viewMode: SongViewMode.both,
-                  onSongUpdated: (_) {},
+                  onSaveAlignment: (_, _, _) async => true,
                 ),
               ),
             ),
@@ -302,5 +304,85 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('G#'), findsWidgets);
     });
+  });
+
+  group('the alignment sheet', () {
+    final saveButton = find.byKey(const ValueKey('save_alignment_btn'));
+
+    Future<void> openSheet(
+      WidgetTester tester,
+      Future<bool> Function(Song, int, String) onSave,
+    ) async {
+      tester.view.physicalSize = const Size(1024, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        buildSubject(song: testSong, onSaveAlignment: onSave),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Align Chords').first);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays open when the save says no', (tester) async {
+      final calls = <(Song, int, String)>[];
+      await openSheet(tester, (song, position, lyrics) async {
+        calls.add((song, position, lyrics));
+        return false;
+      });
+
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+
+      expect(calls.single.$1, testSong);
+      expect(calls.single.$2, 0);
+      expect(saveButton, findsOneWidget);
+    });
+
+    testWidgets('saves once at a time and closes when saved', (tester) async {
+      final answer = Completer<bool>();
+      var calls = 0;
+      await openSheet(tester, (_, _, _) {
+        calls++;
+        return answer.future;
+      });
+
+      await tester.tap(saveButton);
+      await tester.pump();
+      await tester.tap(saveButton);
+      await tester.pump();
+      expect(calls, 1);
+      expect(saveButton, findsOneWidget);
+
+      answer.complete(true);
+      await tester.pumpAndSettle();
+      expect(saveButton, findsNothing);
+    });
+
+    testWidgets('closed while the save ran: nothing else is popped', (
+      tester,
+    ) async {
+      final answer = Completer<bool>();
+      await openSheet(tester, (_, _, _) => answer.future);
+
+      await tester.tap(saveButton);
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      answer.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(saveButton, findsNothing);
+      expect(find.byType(ChordLyricsView), findsOneWidget);
+    });
+  });
+
+  test('alignedSectionIndex finds a section by id, by position only when '
+      'several share it', () {
+    SongSection s(String id) => SongSection(id: id, name: id, orderIndex: 0);
+    expect(alignedSectionIndex([s('x'), s('a')], 'a', 0), 1);
+    expect(alignedSectionIndex([s('x')], 'a', 0), isNull);
+    expect(alignedSectionIndex([s('a'), s('a')], 'a', 1), 1);
+    expect(alignedSectionIndex([s('a'), s('x'), s('a')], 'a', 1), isNull);
   });
 }

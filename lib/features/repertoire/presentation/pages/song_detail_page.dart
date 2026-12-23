@@ -8,17 +8,21 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/audio/presentation/widgets/practice_player_bar.dart';
 import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
 import 'package:battuta/features/repertoire/domain/services/song_transposer.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/add_to_setlist_sheet.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/chord_lyrics_view.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/song_changed_dialog.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/transpose_stepper_card.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/version_owner_text.dart';
 import 'package:battuta/features/score/data/services/midi_file_exporter.dart';
@@ -30,6 +34,7 @@ import 'package:battuta/features/settings/presentation/providers/stage_preferenc
 import 'package:battuta/features/sharing/presentation/widgets/song_sharing_actions.dart';
 import 'package:battuta/features/sharing/presentation/widgets/song_versions_section.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,6 +56,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   final _toneSynthesizer = ToneSynthesizer();
   int _transpositionSemitones = 0;
   bool _isExporting = false;
+  bool _isSavingTransposition = false;
   SongViewMode _selectedViewMode = SongViewMode.both;
 
   @override
@@ -74,22 +80,126 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
 
   /// Writes the previewed transposition back to the song (owner only).
   Future<void> _saveTransposition(Song song) async {
-    if (_transpositionSemitones == 0 ||
+    if (_isSavingTransposition ||
+        _transpositionSemitones == 0 ||
         !song.isEditableBy(ref.read(currentAccountIdProvider))) {
       return;
     }
-    final transposed = SongTransposer.transposeSong(
-      song,
-      _transpositionSemitones,
-      preferSharps: _preferSharps(ref.read(stagePreferencesProvider)),
-    );
-    final failure = await ref
-        .read(repertoireProvider.notifier)
-        .updateSong(transposed);
-    if (failure != null) {
-      _showFailure(failure);
-    } else if (mounted) {
-      setState(() => _transpositionSemitones = 0);
+    final semitones = _transpositionSemitones;
+    final preferSharps = _preferSharps(ref.read(stagePreferencesProvider));
+    Song transposed(Song s) =>
+        SongTransposer.transposeSong(s, semitones, preferSharps: preferSharps);
+    final repository = ref.read(songRepositoryProvider);
+    final notifier = ref.read(repertoireProvider.notifier);
+    // The chart on screen, and the stored song it may replace.
+    final mine = transposed(song);
+    var opened = song;
+
+    _isSavingTransposition = true;
+    try {
+      while (true) {
+        final read = await repository.getSongById(song.id);
+        if (!mounted) return;
+        final error = read.getLeft().toNullable();
+        if (error != null &&
+            error.errorCode != BackendErrorCode.versionNotFound) {
+          _showFailure(error);
+          return;
+        }
+        final stored = read.toNullable();
+        // The chart is still the one on screen: only its key moves, on the
+        // stored song, and whatever else is newer stays.
+        final sameAsShown = stored != null && _sameChart(stored, song);
+        final failure = sameAsShown
+            ? await notifier.updateSong(transposed(stored), opened: stored)
+            : await notifier.updateSong(
+                stored == null
+                    ? mine
+                    : keepStoredNames(mine, opened: song, stored: stored),
+                opened: opened,
+              );
+        if (!mounted) return;
+        if (failure == null) {
+          setState(() => _transpositionSemitones = 0);
+          return;
+        }
+        if (failure.errorCode != BackendErrorCode.songChanged) {
+          _showFailure(failure);
+          return;
+        }
+        if (!sameAsShown && stored != null) {
+          if (!await askReplaceSong(context) || !mounted) return;
+          opened = stored;
+        }
+      }
+    } finally {
+      _isSavingTransposition = false;
+    }
+  }
+
+  /// Whether what a transposition moves is the same in both songs.
+  static bool _sameChart(Song a, Song b) {
+    List<SongSection> chart(Song song) => [
+      for (final s in song.sections)
+        s.copyWith(lyrics: null, rehearsalNotes: null),
+    ];
+    return a.key == b.key &&
+        a.timeSignature == b.timeSignature &&
+        const ListEquality<SongSection>().equals(chart(a), chart(b));
+  }
+
+  /// Saves the aligned [lyrics] of the section at [position] in [opened], the
+  /// song the sheet was opened on, onto the song as it is stored now. Answers
+  /// whether it was saved; the sheet stays open otherwise.
+  Future<bool> _saveAlignment(Song opened, int position, String lyrics) async {
+    final repository = ref.read(songRepositoryProvider);
+    final notifier = ref.read(repertoireProvider.notifier);
+    final section = opened.sections[position];
+    // The lyrics the user knows they are replacing.
+    var seen = section.lyrics ?? '';
+
+    while (true) {
+      final read = await repository.getSongById(opened.id);
+      if (!mounted) return false;
+      final l10n =
+          AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('en'));
+      final error = read.getLeft().toNullable();
+      if (error != null &&
+          error.errorCode != BackendErrorCode.versionNotFound) {
+        await showSaveRefused(context, backendErrorMessage(l10n, error));
+        return false;
+      }
+      // A song deleted meanwhile is saved again, as the editor does.
+      final base = read.toNullable() ?? opened;
+      final index = alignedSectionIndex(base.sections, section.id, position);
+      if (index == null) {
+        await showSaveRefused(context, l10n.songSectionGoneTitle);
+        return false;
+      }
+      final current = base.sections[index].lyrics ?? '';
+      if (current != seen && current != lyrics) {
+        if (!await askReplaceSong(context) || !mounted) return false;
+        seen = current;
+        // Read again: it may have changed while the question was open.
+        continue;
+      }
+      final failure = await notifier.updateSong(
+        base.copyWith(
+          sections: [
+            for (final (i, s) in base.sections.indexed)
+              if (i == index) s.copyWith(lyrics: lyrics) else s,
+          ],
+          updatedAt: DateTime.now(),
+        ),
+        opened: base,
+      );
+      if (failure == null) return true;
+      if (!mounted) return false;
+      if (failure.errorCode != BackendErrorCode.songChanged) {
+        await showSaveRefused(context, backendErrorMessage(l10n, failure));
+        return false;
+      }
     }
   }
 
@@ -641,15 +751,8 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
                   preferSharps: !prefs.preferFlats,
                   // A transposed preview is not stored: editing the alignment
                   // of it would persist the shifted chords on top of the preview.
-                  onSongUpdated: canEdit && _transpositionSemitones == 0
-                      ? (updatedSong) {
-                          ref
-                              .read(repertoireProvider.notifier)
-                              .updateSong(updatedSong)
-                              .then((failure) {
-                                if (failure != null) _showFailure(failure);
-                              });
-                        }
+                  onSaveAlignment: canEdit && _transpositionSemitones == 0
+                      ? _saveAlignment
                       : null,
                 ),
             ],

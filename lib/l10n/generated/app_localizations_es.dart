@@ -3840,6 +3840,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String get importReplace => 'Reemplazar';
 
   @override
+  String get songChangedTitle => 'Esta canción cambió desde que la abriste';
+
+  @override
+  String get songChangedReplace => 'Reemplazar con la mía';
+
+  @override
+  String get songSectionGoneTitle => 'Esta sección ya no existe';
+
+  @override
   String importedSong(String title) {
     return 'Se importó \"$title\" al repertorio';
   }

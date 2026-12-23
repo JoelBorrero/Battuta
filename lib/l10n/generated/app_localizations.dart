@@ -6648,6 +6648,24 @@ abstract class AppLocalizations {
   /// **'Replace'**
   String get importReplace;
 
+  /// Question before a save replaces newer changes
+  ///
+  /// In en, this message translates to:
+  /// **'This song changed since you opened it'**
+  String get songChangedTitle;
+
+  /// Button: save over the newer changes
+  ///
+  /// In en, this message translates to:
+  /// **'Replace with mine'**
+  String get songChangedReplace;
+
+  /// Alignment cannot be saved: its section was removed
+  ///
+  /// In en, this message translates to:
+  /// **'This section no longer exists'**
+  String get songSectionGoneTitle;
+
   /// Message after one song is imported
   ///
   /// In en, this message translates to:

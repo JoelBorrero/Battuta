@@ -18,6 +18,17 @@ import 'package:flutter/material.dart';
 
 export 'package:battuta/features/repertoire/domain/entities/song_view_mode.dart';
 
+/// Where the section [id], at [position] when it was read, is in [sections];
+/// `null` when it is gone or cannot be told apart.
+int? alignedSectionIndex(List<SongSection> sections, String id, int position) {
+  final matches = [
+    for (final (i, s) in sections.indexed)
+      if (s.id == id) i,
+  ];
+  if (matches.length <= 1) return matches.firstOrNull;
+  return matches.contains(position) ? position : null;
+}
+
 /// Full lead-sheet view presenting song sections with selectable display modes:
 /// - Both (Lyrics & Chords floating above words)
 /// - Lyrics Only (Clean, distraction-free stage text for vocalists)
@@ -30,7 +41,7 @@ class ChordLyricsView extends StatelessWidget {
     this.chartTextScale = 1.0,
     this.preferSharps = true,
     super.key,
-    this.onSongUpdated,
+    this.onSaveAlignment,
   });
 
   /// The song being displayed.
@@ -48,8 +59,11 @@ class ChordLyricsView extends StatelessWidget {
   /// Spelling of transposed notes: sharps (`true`) or flats (`false`).
   final bool preferSharps;
 
-  /// Callback when a section's chord alignment is edited and saved.
-  final ValueChanged<Song>? onSongUpdated;
+  /// Saves the aligned lyrics of the section at `position` in `song`, the one
+  /// the editor was opened on, and answers whether it did: the editor closes
+  /// only then.
+  final Future<bool> Function(Song song, int position, String lyrics)?
+  onSaveAlignment;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +87,7 @@ class ChordLyricsView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final section in song.sections)
+        for (final (position, section) in song.sections.indexed)
           ChordSectionCard(
             key: ValueKey(section.id),
             section: section,
@@ -83,35 +97,28 @@ class ChordLyricsView extends StatelessWidget {
             preferSharps: preferSharps,
             // No editor when edits cannot be saved (e.g. while a transposition
             // is only being previewed), so nothing is silently discarded.
-            onEditAlignment: onSongUpdated == null
+            onEditAlignment: onSaveAlignment == null
                 ? null
-                : () => _openAlignmentModal(context, section),
+                : () => _openAlignmentModal(context, position),
           ),
       ],
     );
   }
 
-  void _openAlignmentModal(BuildContext context, SongSection section) {
-    showModalBottomSheet<SongSection>(
+  void _openAlignmentModal(BuildContext context, int position) {
+    // The sheet keeps these: the song here may be reloaded or gone under it.
+    final opened = song;
+    final save = onSaveAlignment!;
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) =>
-          KaraokeChordAlignmentModal(song: song, section: section),
-    ).then((updatedSection) {
-      if (updatedSection != null && onSongUpdated != null) {
-        final updatedSections = song.sections.map((s) {
-          return s.id == updatedSection.id ? updatedSection : s;
-        }).toList();
-
-        final updatedSong = song.copyWith(
-          sections: updatedSections,
-          updatedAt: DateTime.now(),
-        );
-
-        onSongUpdated!(updatedSong);
-      }
-    });
+      builder: (sheetContext) => KaraokeChordAlignmentModal(
+        song: opened,
+        section: opened.sections[position],
+        onSave: (lyrics) => save(opened, position, lyrics),
+      ),
+    );
   }
 }
 

@@ -75,6 +75,10 @@ enum BackendErrorCode {
   /// The chords of the song are not the ones the caller read.
   chordsChanged('chords_changed', BackendErrorKind.other),
 
+  /// The song is not the one the caller read, and saving would replace what it
+  /// got since.
+  songChanged('song_changed', BackendErrorKind.other),
+
   /// Storage refused an upload for its size (HTTP 413).
   imageTooLarge('image_too_large', BackendErrorKind.input),
   unknown('unknown', BackendErrorKind.other);
@@ -97,6 +101,7 @@ enum BackendErrorCode {
             c != imageTooLarge &&
             c != notesChanged &&
             c != chordsChanged &&
+            c != songChanged &&
             c != unknown,
       )
       .toList(growable: false);

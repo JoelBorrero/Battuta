@@ -4463,6 +4463,12 @@
   "@importReplace": {
     "description": "Button: replace the stored songs"
   },
+  "songChangedTitle": "This song changed since you opened it",
+  "@songChangedTitle": {"description": "Question before a save replaces newer changes"},
+  "songChangedReplace": "Replace with mine",
+  "@songChangedReplace": {"description": "Button: save over the newer changes"},
+  "songSectionGoneTitle": "This section no longer exists",
+  "@songSectionGoneTitle": {"description": "Alignment cannot be saved: its section was removed"},
   "importedSong": "Successfully imported \"{title}\" to repertoire",
   "@importedSong": {
     "description": "Message after one song is imported",

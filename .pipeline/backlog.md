@@ -299,3 +299,13 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   songs hidden on this device.
 - Run `test/integration/song_sync_test.dart` on the local stack: the edit time of a pulled song is not proven end to end.
 - **Owner, defaults to confirm:** songs of others in a backup are skipped, not offered as my own copies; "Import only the new ones" stays.
+
+## From 035: open song pages
+- After the alignment sheet's question or "section no longer exists", the song list is not reloaded, so reopening the song shows the
+  older lyrics until the next sync (`song_detail_page.dart:177-186`). Nothing is lost.
+- Swiping the alignment sheet away during a save that then fails loses what was typed in it.
+- At 320 pt with 160% text the section card header (`chord_lyrics_view.dart:195`) and the alignment sheet's Cancel/Save row overflow
+  (older).
+- Tests: nothing pins the artist comparison, the `canEditTitleBy` guard (`song_repository.dart:49-51`), the names copied after "Move to
+  another song" (`song_editor_page.dart:365`) or the double-tap guard of Transpose & save (`song_detail_page.dart:83`).
+- **Owner, default to confirm:** the question offers Replace and Cancel only, without "Open the newer one".

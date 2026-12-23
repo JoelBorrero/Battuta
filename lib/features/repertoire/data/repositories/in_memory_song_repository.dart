@@ -128,6 +128,25 @@ class InMemorySongRepository implements SongRepository {
   }
 
   @override
+  Future<Either<Failure, Song>> saveSongIfUnchanged(
+    Song song, {
+    required Song opened,
+  }) async {
+    final stored = _songs[song.id];
+    if (stored == null) return saveSong(song);
+    final next = keepStoredNames(song, opened: opened, stored: stored);
+    // There are no accounts here: the owner of a song is whoever asks.
+    return replacesNewerContent(
+          next,
+          opened: opened,
+          stored: stored,
+          account: stored.ownerId,
+        )
+        ? Left(BackendErrorCode.songChanged.failure())
+        : saveSong(next);
+  }
+
+  @override
   Future<Either<Failure, Song>> saveSong(Song song) async {
     _songs[song.id] = song;
     _notify();
