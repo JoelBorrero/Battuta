@@ -563,6 +563,63 @@ void main() {
       expect(back.items.single, item);
       expect(back.items.single.isTombstone, isTrue);
     });
+
+    test('an entry without a snapshot takes it from its song', () async {
+      await songs.saveSong(song('unowned', title: 'Unowned'));
+      session.signInAs('u1');
+      await songs.saveSong(song('mine', title: 'Mine'));
+      final items = [
+        for (final (i, id) in ['mine', 'unowned', 'missing'].indexed)
+          SetlistItem(id: 'i$i', songId: id, orderIndex: i),
+      ];
+
+      final saved = (await setlists.saveSetlist(
+        setlist('l1').copyWith(items: items),
+      )).getOrElse((f) => fail('$f'));
+
+      final back = (await setlists.getSetlistById('l1'))
+          .getOrElse((_) => throw 'x');
+      expect(back.items, saved.items);
+      expect(
+        [for (final i in back.items) i.titleSnapshot],
+        ['Mine', 'Unowned', null],
+      );
+      final first = back.items.first;
+      expect(first.artistSnapshot, 'Artist');
+      expect(first.labelSnapshot, 'Original');
+      expect(first.keySnapshot, 'C');
+    });
+
+    test('a snapshot that is there is never replaced', () async {
+      session.signInAs('u1');
+      await songs.saveSong(song('mine', title: 'Renamed since'));
+      const item = SetlistItem(
+        id: 'i1',
+        songId: 'mine',
+        orderIndex: 0,
+        titleSnapshot: 'Then',
+        keySnapshot: 'G',
+      );
+
+      await setlists.saveSetlist(setlist('l1').copyWith(items: [item]));
+
+      final back = (await setlists.getSetlistById('l1'))
+          .getOrElse((_) => throw 'x');
+      expect(back.items.single, item);
+    });
+
+    test('another account\'s song gives an entry no snapshot', () async {
+      session.signInAs('u1');
+      await songs.saveSong(song('theirs', title: 'Private'));
+      session.signInAs('u2');
+      const item = SetlistItem(id: 'i1', songId: 'theirs', orderIndex: 0);
+
+      await setlists.saveSetlist(setlist('l1').copyWith(items: [item]));
+
+      final back = (await setlists.getSetlistById('l1'))
+          .getOrElse((_) => throw 'x');
+      expect(back.items.single, item);
+    });
   });
 
   group('scores', () {

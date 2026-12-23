@@ -1381,10 +1381,15 @@ void main() {
         test('$kind setlist $name made waits when the cloud cannot be '
             'asked', () async {
           final band = await heldByTheOther(maker);
+          // What the cloud can link: the repertoire for a band setlist, the
+          // versions this account sees for a personal one.
+          final (table, column) = organization == null
+              ? ('song_versions', 'id')
+              : ('organization_repertoire', 'version_id');
           backend.error = (r) =>
-              r.table == 'song_versions' &&
-                  r.url.queryParameters['select'] == 'id' &&
-                  (r.url.queryParameters['id'] ?? '').startsWith('in.')
+              r.table == table &&
+                  r.url.queryParameters['select'] == column &&
+                  (r.url.queryParameters[column] ?? '').startsWith('in.')
               ? const BackendError(500, 'XX000', 'boom')
               : null;
 

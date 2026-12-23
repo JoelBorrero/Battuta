@@ -246,6 +246,7 @@ void main() {
         item,
         setlistId: 'sl',
         organizationId: null,
+        withLink: true,
         versionId: 'v1',
         info: const ItemSongInfo(title: 'T', artist: 'A', label: 'L', key: 'G'),
       );
@@ -263,7 +264,7 @@ void main() {
         item.copyWith(titleSnapshot: 'Old Title'),
         setlistId: 'sl',
         organizationId: 'org',
-        versionId: null,
+        withLink: true,
       );
       expect(p['version_id'], isNull);
       expect(p['title_snapshot'], 'Old Title');
@@ -283,12 +284,8 @@ void main() {
       'key_snapshot': 'G',
     };
 
-    test('a visible version links the entry', () {
-      final i = setlistItemFromRemote(
-        remoteItem(),
-        visibleVersionIds: {'v1'},
-        localOnlySongIds: {},
-      );
+    test('a linked entry points to its version', () {
+      final i = setlistItemFromRemote(remoteItem(), localOnlySongIds: {});
       expect(i.songId, 'v1');
       expect(i.isTombstone, isFalse);
       expect(i.keyOverride, 'C');
@@ -296,26 +293,29 @@ void main() {
       expect(i.titleSnapshot, 'T');
     });
 
-    test(
-      'a missing or invisible version makes a tombstone with the snapshot',
-      () {
-        for (final version in <String?>[null, 'v1']) {
-          final i = setlistItemFromRemote(
-            remoteItem(version: version),
-            visibleVersionIds: {},
-            localOnlySongIds: {},
-          );
-          expect(i.isTombstone, isTrue);
-          expect(i.titleSnapshot, 'T');
-          expect(i.keyOverride, 'C');
-        }
-      },
-    );
+    test('an entry without a version is a tombstone with the snapshot', () {
+      final i = setlistItemFromRemote(
+        remoteItem(version: null),
+        localOnlySongIds: {},
+      );
+      expect(i.isTombstone, isTrue);
+      expect(i.titleSnapshot, 'T');
+      expect(i.keyOverride, 'C');
+    });
+
+    test('a payload without the link has no key for it', () {
+      final p = setlistItemPayload(
+        item,
+        setlistId: 'sl',
+        organizationId: null,
+        withLink: false,
+      );
+      expect(p.containsKey('version_id'), isFalse);
+    });
 
     test('a link to a song that only exists on this device survives', () {
       final i = setlistItemFromRemote(
         remoteItem(version: null),
-        visibleVersionIds: {},
         localOnlySongIds: {'seed-way-maker'},
         local: const SetlistItem(
           id: 'i1',

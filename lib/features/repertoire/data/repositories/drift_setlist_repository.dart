@@ -20,6 +20,7 @@ import 'package:battuta/features/repertoire/data/repositories/drift_song_reposit
     show localOnlyIdPrefix;
 import 'package:battuta/features/repertoire/data/repositories/setlist_row_mapper.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
+import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/repertoire/domain/repositories/setlist_repository.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart';
@@ -142,10 +143,10 @@ class DriftSetlistRepository implements SetlistRepository {
             : (localOnly ? null : account);
 
         // A screen may still hold the id a song had before the first sync.
-        final items = [
+        final items = await _withSnapshots([
           for (final item in setlist.items)
             item.copyWith(songId: await db.currentSongId(item.songId)),
-        ];
+        ], account);
 
         final companion = SetlistsCompanion(
           id: Value(setlist.id),
@@ -177,6 +178,38 @@ class DriftSetlistRepository implements SetlistRepository {
         ),
       );
     }
+  }
+
+  /// [items] with what their song says on those that have no snapshot yet, so
+  /// that an entry never loses its title with its song. Only a song of
+  /// [account] or an unowned one says anything.
+  Future<List<SetlistItem>> _withSnapshots(
+    List<SetlistItem> items,
+    String? account,
+  ) async {
+    final missing = {
+      for (final item in items)
+        if (item.titleSnapshot == null && item.songId.isNotEmpty) item.songId,
+    };
+    if (missing.isEmpty) return items;
+    final songs = {
+      for (final song in await (db.select(
+        db.songs,
+      )..where((t) => t.id.isIn(missing))).get())
+        if (song.accountId == null || song.accountId == account) song.id: song,
+    };
+    return [
+      for (final item in items)
+        if (songs[item.songId] case final song? when item.titleSnapshot == null)
+          item.copyWith(
+            titleSnapshot: song.title,
+            artistSnapshot: item.artistSnapshot ?? song.artist,
+            labelSnapshot: item.labelSnapshot ?? song.label,
+            keySnapshot: item.keySnapshot ?? song.key,
+          )
+        else
+          item,
+    ];
   }
 
   @override

@@ -111,9 +111,9 @@ class SupabaseCloudSyncService implements CloudSyncService {
         await SetlistsSync(ctx).push();
       }
       if (pull) {
-        await VersionsSync(ctx).pull();
+        final cloud = await VersionsSync(ctx).pull();
         await ScoresSync(ctx).pull();
-        await SetlistsSync(ctx).pull();
+        await SetlistsSync(ctx).pull(cloud);
       }
 
       if (ctx.errors.isNotEmpty) {

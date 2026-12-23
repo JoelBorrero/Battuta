@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
+import 'package:battuta/features/repertoire/data/repositories/setlist_row_mapper.dart';
 import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:battuta/features/sync/data/sync_context.dart';
@@ -29,6 +30,31 @@ bool isRefusedShare(PostgrestException e) {
 /// The stamp of a handed-back row. It matches nothing in the cloud, so the
 /// pull downloads the version again.
 final _staleStamp = SyncPolicy.normalizeTimestamp(null);
+
+/// What a pull saw in the cloud, for the setlists.
+class CloudLinks {
+  const CloudLinks({
+    required this.shown,
+    required this.repertoire,
+    required this.links,
+  });
+
+  /// The versions the backend showed this account.
+  final Set<String> shown;
+
+  /// `(organization, version)` of the repertoires of this account.
+  final Set<(String, String)> repertoire;
+
+  /// The version each linked setlist entry has, by entry id.
+  final Map<String, String> links;
+
+  /// Whether an entry of a setlist of [organizationId] (null: personal) can
+  /// link to [versionId].
+  bool holdable(String versionId, String? organizationId) =>
+      organizationId == null
+      ? shown.contains(versionId)
+      : repertoire.contains((organizationId, versionId));
+}
 
 class VersionsSync {
   VersionsSync(this.ctx);
@@ -514,8 +540,8 @@ class VersionsSync {
   // ---- Pull ---------------------------------------------------------------
 
   /// Downloads changed versions and removes the ones the account can no longer
-  /// see. Returns the ids of every version the backend showed.
-  Future<Set<String>> pull() async {
+  /// see. Returns what the backend showed.
+  Future<CloudLinks> pull() async {
     final orgs = await ctx.client.rpc('my_organizations');
     final orgIds = [
       for (final o in (orgs as List<dynamic>)) (o as Map)['id'] as String,
@@ -537,28 +563,38 @@ class VersionsSync {
     }
 
     final candidates = <String>{};
+    final repertoires = <(String, String)>{};
     if (orgIds.isNotEmpty) {
       final repertoire = await ctx.fetchAll(
         (from, to) => ctx.client
             .from('organization_repertoire')
-            .select('version_id')
+            .select('organization_id, version_id')
             .inFilter('organization_id', orgIds)
             .order('version_id')
+            .order('organization_id')
             .range(from, to),
       );
-      candidates.addAll([
-        for (final r in repertoire) r['version_id'] as String,
+      repertoires.addAll([
+        for (final r in repertoire)
+          (r['organization_id'] as String, r['version_id'] as String),
       ]);
+      candidates.addAll([for (final (_, version) in repertoires) version]);
     }
     final referenced = await ctx.fetchAll(
       (from, to) => ctx.client
           .from('setlist_items')
-          .select('version_id')
+          .select('id, version_id')
           .not('version_id', 'is', null)
           .order('id')
           .range(from, to),
     );
-    candidates.addAll([for (final r in referenced) r['version_id'] as String]);
+    final links = {
+      for (final r in referenced) r['id'] as String: r['version_id'] as String,
+    };
+    candidates.addAll(links.values);
+    // A link the cloud lost may be the only reason to ask about somebody else's
+    // song: without this the device would drop the link and the song.
+    candidates.addAll(await _personalSetlistSongs());
     candidates.removeAll(stamps.keys);
 
     // The backend only returns the candidates this account can read.
@@ -636,7 +672,23 @@ class VersionsSync {
     }
 
     await _refreshWorks();
-    return stamps.keys.toSet();
+    return CloudLinks(
+      shown: stamps.keys.toSet(),
+      repertoire: repertoires,
+      links: links,
+    );
+  }
+
+  /// The songs in the personal setlists of this account on this device.
+  Future<Set<String>> _personalSetlistSongs() async {
+    final rows = await (_db.select(
+      _db.setlists,
+    )..where((t) => t.accountId.equals(_me) & t.organizationId.isNull())).get();
+    return {
+      for (final row in rows)
+        for (final item in setlistFromRow(row).items)
+          if (SyncPolicy.isUuid(item.songId)) item.songId,
+    };
   }
 
   /// Takes back songs of mine that another account on this device holds, that

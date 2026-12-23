@@ -325,12 +325,13 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - No test pins that a follower whose connection failed is not interrupted (`app_router.dart:93`).
 - The integration tests leave test accounts, songs and organizations in the local database: delete what they create.
 
-## Setlist entries that lose their song (found in the 032 part 1b review)
-Older than 032 unless noted. Planned as 037.
-- **Major.** On a shared device, one account has an unsent edit of a band song; another account syncs there and then edits the band
-  setlist: the link to the song is lost for the whole band (`setlists_sync.dart:312`). Two devices syncing at once can cause it too.
-- An entry never sent goes up as "Untitled" when its song left the band, or was deleted, before that sync.
-- A link stays empty when the read right after creating the song in the cloud fails (`versions_sync.dart:231`).
-- A link lost because its song was deleted on the shared device but the deletion was refused comes back only by editing the setlist.
-- A setlist that points to a song deleted elsewhere fails one sync, then recovers.
-- Tests: nothing pins that only UUIDs are asked about, nor that a hidden song's existing link stays (`setlists_sync.dart:144,198`).
+## From 037: setlist entries that lose their song
+Part 1 is done: a sync no longer empties links, and a device gets back the songs the cloud still knows. Part 2 (repairing the cloud) is planned.
+- A setlist can end up with the same song on two entries when a link one device kept goes up after another device added the song again. Nothing is lost.
+  Leaving that link out avoids it, but then the entry just added is the one without a song.
+- **Owner questions** (defaults applied): somebody else's song in a personal setlist loses its link when its owner makes it private and that entry
+  changes or moves (default: accept it, no cloud change); a song put back in the band returns to its old entries (default: yes); no "Choose the
+  song again" on entries whose song nobody knows any more.
+- A song renamed to exactly "Untitled" and then deleted gets its earlier title back in setlists.
+- After renaming and deleting a song, the device that did it shows the older title until it downloads the setlist again.
+- If sending a setlist fails halfway, its songs can show in the wrong order until the next sync.

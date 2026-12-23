@@ -192,20 +192,26 @@ class ItemSongInfo {
 
 /// `setlist_items` payload.
 ///
-/// [versionId] is null for tombstones and for songs that only exist on this
-/// device; [info] then supplies the snapshot the backend keeps for the entry.
+/// With [withLink] false the payload has no `version_id` at all: an existing
+/// entry keeps its link and a new one starts without. With it true, the link is
+/// set to [versionId], which may empty it. [info] supplies the snapshot the
+/// backend keeps for the entry.
+///
+/// A list write must not mix payloads with and without the link: the missing
+/// ones would be sent as null.
 Map<String, dynamic> setlistItemPayload(
   SetlistItem item, {
   required String setlistId,
   required String? organizationId,
-  required String? versionId,
+  required bool withLink,
+  String? versionId,
   ItemSongInfo? info,
 }) => {
   'id': item.id,
   'setlist_id': setlistId,
   'organization_id': organizationId,
   'position': item.orderIndex,
-  'version_id': versionId,
+  if (withLink) 'version_id': versionId,
   'title_snapshot': info?.title ?? item.titleSnapshot ?? 'Untitled',
   'artist_snapshot': info?.artist ?? item.artistSnapshot,
   'label_snapshot': info?.label ?? item.labelSnapshot,
@@ -217,24 +223,20 @@ Map<String, dynamic> setlistItemPayload(
 
 /// A local [SetlistItem] for a backend `setlist_items` row.
 ///
-/// * [visibleVersionIds]: versions this device can read. An entry whose version
-///   is not among them (deleted, unshared, made private) becomes a read-only
-///   tombstone (`songId` empty) that keeps the backend's snapshot.
+/// The link is stored as the backend has it, whether or not the song is on this
+/// device. Without one the entry is a read-only tombstone (`songId` empty) that
+/// keeps the backend's snapshot.
+///
 /// * [local]: the entry with the same id on this device. If it points to a song
 ///   that never reached the backend ([localOnlySongIds], e.g. a bundled
 ///   sample), the link is kept because the backend could not store it.
 SetlistItem setlistItemFromRemote(
   Map<String, dynamic> row, {
-  required Set<String> visibleVersionIds,
   required Set<String> localOnlySongIds,
   SetlistItem? local,
 }) {
-  final versionId = row['version_id'] as String?;
-  var songId = versionId != null && visibleVersionIds.contains(versionId)
-      ? versionId
-      : '';
+  var songId = row['version_id'] as String? ?? '';
   if (songId.isEmpty &&
-      versionId == null &&
       local != null &&
       local.songId.isNotEmpty &&
       localOnlySongIds.contains(local.songId)) {

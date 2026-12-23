@@ -1,6 +1,9 @@
 /// An in-memory song backend that behaves like the real one where the sync
 /// depends on it: server stamps with microseconds, `created_at` set on insert,
-/// cascading deletes, row ownership and visibility, and conditional updates.
+/// cascading deletes, row ownership and visibility, conditional updates, and
+/// the rules of setlist entries: who may write and read them, which links they
+/// can hold, the snapshot of a linked insert, and a key missing from a list
+/// write becoming null when the request names it in `columns`.
 ///
 /// One instance serves every device and account of a test; the account of a
 /// request is the subject of its token.
@@ -52,6 +55,10 @@ class FakeSongBackend extends http.BaseClient {
 
   /// The organizations of each account.
   final Map<String, List<String>> orgs = {};
+
+  /// Accounts that belong to their organizations without administering them.
+  /// Everybody else in [orgs] is an administrator.
+  final Set<String> plainMembers = {};
 
   /// Every request that changed something, as `METHOD table`.
   final List<String> writes = [];
@@ -119,9 +126,85 @@ class FakeSongBackend extends http.BaseClient {
         .add({'organization_id': organizationId, 'version_id': versionId});
   }
 
-  void unpublish(String versionId) =>
-      rows('organization_repertoire')
-          .removeWhere((r) => r['version_id'] == versionId);
+  void unpublish(String versionId) {
+    rows('organization_repertoire')
+        .removeWhere((r) => r['version_id'] == versionId);
+    _unlinkOutOfRepertoire();
+  }
+
+  bool _inRepertoire(Object? organizationId, Object? versionId) =>
+      rows('organization_repertoire').any(
+        (r) =>
+            r['organization_id'] == organizationId &&
+            r['version_id'] == versionId,
+      );
+
+  /// The foreign key of band entries: `on delete set null`.
+  void _unlinkOutOfRepertoire() {
+    for (final item in rows('setlist_items')) {
+      if (item['organization_id'] != null &&
+          !_inRepertoire(item['organization_id'], item['version_id'])) {
+        item['version_id'] = null;
+      }
+    }
+  }
+
+  bool _member(String user, Object? organizationId) =>
+      (orgs[user] ?? const []).contains(organizationId);
+
+  bool _admin(String user, Object? organizationId) =>
+      _member(user, organizationId) && !plainMembers.contains(user);
+
+  bool _ownsSetlist(String user, Object? setlistId) => rows('setlists').any(
+    (r) =>
+        r['id'] == setlistId &&
+        r['organization_id'] == null &&
+        r['owner_id'] == user,
+  );
+
+  /// The setlist policies: the owner of a personal one, or the administrators
+  /// of its organization.
+  bool _writesSetlist(String user, Map<String, dynamic> row) =>
+      row['organization_id'] == null
+      ? row['owner_id'] == user
+      : _admin(user, row['organization_id']);
+
+  bool _writesItem(String user, Map<String, dynamic> row) =>
+      row['organization_id'] == null
+      ? _ownsSetlist(user, row['setlist_id'])
+      : _admin(user, row['organization_id']);
+
+  /// Why the server refuses to store this entry, checked on the row as it
+  /// would be after the write.
+  BackendError? _itemRefusal(String user, Map<String, dynamic> row) {
+    if (!_writesItem(user, row)) return _refused;
+    final versionId = row['version_id'] as String?;
+    if (versionId == null) return null;
+    if (row['organization_id'] != null) {
+      return _inRepertoire(row['organization_id'], versionId)
+          ? null
+          : _noParent;
+    }
+    if (version(versionId) == null) return _noParent;
+    return _sees(user, versionId) ? null : _refused;
+  }
+
+  /// The trigger that runs before a linked entry is inserted.
+  void _snapshot(Map<String, dynamic> row) {
+    final v = row['version_id'] == null
+        ? null
+        : version(row['version_id'] as String);
+    if (v == null) return;
+    final work = rows('songs')
+        .where((s) => s['id'] == v['song_id'])
+        .firstOrNull;
+    if (work == null) return;
+    row
+      ..['title_snapshot'] = work['title']
+      ..['artist_snapshot'] = work['artist']
+      ..['label_snapshot'] = v['label']
+      ..['key_snapshot'] = v['key'];
+  }
 
   bool _sees(String user, String? versionId) {
     final v = versionId == null ? null : version(versionId);
@@ -142,6 +225,8 @@ class FakeSongBackend extends http.BaseClient {
         'version_shares' || 'organization_repertoire' =>
           version(row['version_id'] as String)?['owner_id'] == user,
         'songs' => row['created_by'] == user,
+        'setlists' => _writesSetlist(user, row),
+        'setlist_items' => _writesItem(user, row),
         _ => true,
       };
 
@@ -157,8 +242,15 @@ class FakeSongBackend extends http.BaseClient {
           row['organization_id'],
         ),
         'profiles' => row['id'] == user,
-        // A personal setlist is its owner's alone.
-        'setlists' => row['owner_id'] == null || row['owner_id'] == user,
+        // A personal setlist is its owner's alone, a band one its members'.
+        'setlists' =>
+          row['organization_id'] == null
+              ? row['owner_id'] == user
+              : _member(user, row['organization_id']),
+        'setlist_items' =>
+          row['organization_id'] == null
+              ? _ownsSetlist(user, row['setlist_id'])
+              : _member(user, row['organization_id']),
         _ => true,
       })
         row,
@@ -180,6 +272,8 @@ class FakeSongBackend extends http.BaseClient {
             .split(',')
             .map((v) => v.replaceAll('"', ''));
         if (!wanted.contains('$cell')) return false;
+      } else if (value == 'is.null') {
+        if (cell != null) return false;
       } else if (value == 'not.is.null') {
         if (cell == null) return false;
       } else {
@@ -245,32 +339,61 @@ class FakeSongBackend extends http.BaseClient {
         return _rows(request, found.skip(offset).toList());
       case 'POST':
         final sent = asked.body!;
+        // PostgREST writes every column named in `columns`: a row without one
+        // of them sends null for it.
+        final columns = url.queryParameters['columns']
+            ?.split(',')
+            .map((c) => c.replaceAll('"', ''));
+        final merge =
+            request.headers['Prefer']?.contains('merge-duplicates') ?? false;
         final added = <Map<String, dynamic>>[];
+        final writing = <(Map<String, dynamic>?, Map<String, dynamic>)>[];
+        // A list is one statement: all of it is checked before any of it is
+        // stored.
         for (final raw in sent is List ? sent : [sent]) {
-          final row = {...(raw as Map).cast<String, dynamic>()};
-          if (row['id'] != null &&
-              rows(table).any((r) => r['id'] == row['id'])) {
-            // Row security is checked before the unique index.
-            if (!_insertable(user, table, row)) {
-              return _fail(request, _refused);
-            }
-            // An upsert.
-            if (request.headers['Prefer']?.contains('merge-duplicates') ??
-                false) {
-              if (_dangles(table, row)) return _fail(request, _noParent);
-              final stored = rows(table)
-                  .firstWhere((r) => r['id'] == row['id']);
-              touch(stored, row);
-              added.add(stored);
-              continue;
-            }
+          final given = (raw as Map).cast<String, dynamic>();
+          final row = {
+            if (columns == null)
+              ...given
+            else
+              for (final c in columns) c: given[c],
+          };
+          final stored = row['id'] == null
+              ? null
+              : rows(table).where((r) => r['id'] == row['id']).firstOrNull;
+          // Row security is checked before the unique index.
+          if (table != 'setlist_items' && !_insertable(user, table, row)) {
+            return _fail(request, _refused);
+          }
+          if (stored != null && !merge) {
             return _fail(
               request,
               const BackendError(409, '23505', 'duplicate key value'),
             );
           }
-          if (!_insertable(user, table, row)) return _fail(request, _refused);
-          if (_dangles(table, row)) return _fail(request, _noParent);
+          if (table == 'setlist_items') {
+            if (stored != null && !_writesItem(user, stored)) {
+              return _fail(request, _refused);
+            }
+            if (_itemRefusal(user, {...?stored, ...row})
+                case final BackendError refusal) {
+              return _fail(request, refusal);
+            }
+          }
+          if (table == 'setlists' &&
+              stored != null &&
+              !_writesSetlist(user, stored)) {
+            return _fail(request, _refused);
+          }
+          writing.add((stored, row));
+        }
+        for (final (stored, row) in writing) {
+          if (stored != null) {
+            touch(stored, row);
+            added.add(stored);
+            continue;
+          }
+          if (table == 'setlist_items') _snapshot(row);
           final stamp = _now();
           row
             ..['created_at'] = stamp
@@ -288,8 +411,17 @@ class FakeSongBackend extends http.BaseClient {
           for (final row in rows(table))
             if (_matches(row, url) && _owns(user, table, row)) row,
         ];
+        final changes = (asked.body! as Map).cast<String, dynamic>();
+        if (table == 'setlist_items') {
+          for (final row in changed) {
+            if (_itemRefusal(user, {...row, ...changes})
+                case final BackendError refusal) {
+              return _fail(request, refusal);
+            }
+          }
+        }
         for (final row in changed) {
-          touch(row, (asked.body! as Map).cast<String, dynamic>());
+          touch(row, changes);
         }
         if (changed.isNotEmpty) writes.add('PATCH $table');
         return _rows(request, changed);
@@ -312,6 +444,12 @@ class FakeSongBackend extends http.BaseClient {
             if (ids.contains(item['version_id'])) item['version_id'] = null;
           }
         }
+        if (table == 'setlists') {
+          final ids = {for (final row in gone) row['id']};
+          rows('setlist_items')
+              .removeWhere((r) => ids.contains(r['setlist_id']));
+        }
+        if (table == 'organization_repertoire') _unlinkOutOfRepertoire();
         if (gone.isNotEmpty) writes.add('DELETE $table');
         return _rows(request, gone);
     }
@@ -322,14 +460,9 @@ class FakeSongBackend extends http.BaseClient {
       switch (table) {
         'song_versions' => row['owner_id'] == user,
         'scores' => version(row['version_id'] as String)?['owner_id'] == user,
+        'setlists' => _writesSetlist(user, row),
         _ => true,
       };
-
-  /// A setlist entry that links to no version.
-  bool _dangles(String table, Map<String, dynamic> row) =>
-      table == 'setlist_items' &&
-      row['version_id'] != null &&
-      version(row['version_id'] as String) == null;
 
   http.StreamedResponse _rpc(http.BaseRequest request, BackendRequest asked) {
     final params = (asked.body as Map?)?.cast<String, dynamic>() ?? const {};

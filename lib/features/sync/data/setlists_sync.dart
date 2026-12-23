@@ -1,8 +1,9 @@
 /// Battuta — Sync of setlists (personal and organization) and their entries.
 ///
 /// A local setlist row carries its entries as JSON. On the backend an entry
-/// links to a song version and keeps a title snapshot; when the version is gone
-/// (deleted, unshared, made private) the entry stays as a read-only tombstone.
+/// links to a song version and keeps a title snapshot; when the server unlinks
+/// it (the version was deleted or left the repertoire) the entry stays as a
+/// read-only tombstone.
 /// Organization setlists are read by members and written by admins; a push the
 /// backend refuses is reported and does not stop the sync.
 library;
@@ -15,6 +16,7 @@ import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:battuta/features/sync/data/sync_context.dart';
 import 'package:battuta/features/sync/data/sync_mappers.dart';
+import 'package:battuta/features/sync/data/versions_sync.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart';
 
@@ -127,8 +129,18 @@ class SetlistsSync {
     ctx.pushed++;
   }
 
+  /// Writes the entries. A link is written or left alone, never emptied: an
+  /// entry keeps its song for life, so an empty one here only means that this
+  /// device does not know it. The server alone empties links.
   Future<void> _pushItems(SetlistEntry row) async {
     final setlist = setlistFromRow(row);
+    final organizationId = row.organizationId;
+    final remoteItems = await ctx.client
+        .from('setlist_items')
+        .select()
+        .eq('setlist_id', row.id);
+    final remoteById = {for (final r in remoteItems) r['id'] as String: r};
+
     final songIds = {
       for (final i in setlist.items)
         if (i.songId.isNotEmpty) i.songId,
@@ -136,68 +148,55 @@ class SetlistsSync {
     final songs = songIds.isEmpty
         ? const <SongEntry>[]
         : await (_db.select(_db.songs)..where((t) => t.id.isIn(songIds))).get();
+    final holdable = await _holdable(organizationId, {
+      ...songIds,
+      // A personal entry can be refused for the link it already has.
+      if (organizationId == null)
+        for (final r in remoteItems)
+          if (r['version_id'] case final String id) id,
+    });
     // Another account's copy of a song says nothing to this one, unless the
-    // cloud shows this account that version: then it reads as its own.
+    // cloud can link it: then it reads as its own.
     bool own(SongEntry s) => s.accountId == null || s.accountId == _me;
-    final held = [
-      for (final s in songs)
-        if (!own(s) && SyncPolicy.isUuid(s.id)) s.id,
-    ];
-    final shown = <String>{};
-    for (final chunk in SyncPolicy.chunk(held, SyncContext.idChunkSize)) {
-      final rows = await ctx.client
-          .from('song_versions')
-          .select('id')
-          .inFilter('id', chunk);
-      shown.addAll([for (final v in rows) v['id'] as String]);
-    }
-    // A deactivated or missing account is shown less than there is.
-    if (shown.length < held.length) await ctx.ensureAccount();
     final songsById = {
       for (final s in songs)
-        if (own(s) || shown.contains(s.id)) s.id: s,
-    };
-    final otherAccounts = {
-      for (final s in songs)
-        if (!songsById.containsKey(s.id)) s.id,
+        if (own(s) || holdable.contains(s.id)) s.id: s,
     };
 
-    final remoteItems = await ctx.client
-        .from('setlist_items')
-        .select()
-        .eq('setlist_id', row.id);
-    final remoteById = {for (final r in remoteItems) r['id'] as String: r};
-
-    final payloads = <Map<String, dynamic>>[];
+    final keep = <String>{};
+    // Two writes: in one list, a row without the link key is sent as null.
+    final linked = <Map<String, dynamic>>[];
+    final asTheyAre = <Map<String, dynamic>>[];
     for (final local in setlist.items) {
+      keep.add(local.id);
       final song = songsById[local.songId];
-      // An entry nobody on this device can describe keeps the snapshot the
-      // backend already has.
       final known = remoteById[local.id];
-      final item = song == null && local.titleSnapshot == null && known != null
-          ? local.copyWith(
-              titleSnapshot: known['title_snapshot'] as String?,
-              artistSnapshot: known['artist_snapshot'] as String?,
-              labelSnapshot: known['label_snapshot'] as String?,
-              keySnapshot: known['key_snapshot'] as String?,
-            )
+      var withLink = holdable.contains(local.songId);
+      final versionId = withLink ? local.songId : null;
+      // The server refuses any write that keeps a personal entry's link to a
+      // song this account no longer sees, and one refused row would block the
+      // whole setlist. Untouched, the entry is not written; changed, it loses
+      // the link.
+      final cloudLink = known?['version_id'] as String?;
+      if (!withLink &&
+          organizationId == null &&
+          cloudLink != null &&
+          !holdable.contains(cloudLink)) {
+        if (_sameEntry(local, known!)) continue;
+        withLink = true;
+      }
+      // With no song to describe an entry the backend has, its words stay: the
+      // device's may be from before the song was renamed.
+      final item = song == null && known != null
+          ? _describedByCloud(local, known)
           : local;
-      // Only versions that exist on the backend can be linked.
-      final linkable =
-          song != null &&
-          song.remoteUpdatedAt != null &&
-          song.deletedAt == null;
-      payloads.add(
+      (withLink ? linked : asTheyAre).add(
         setlistItemPayload(
           item,
           setlistId: row.id,
-          organizationId: row.organizationId,
-          // A link another account's copy hides stays as the backend has it.
-          versionId: linkable
-              ? item.songId
-              : otherAccounts.contains(local.songId)
-              ? (known?['version_id'] as String?)
-              : null,
+          organizationId: organizationId,
+          withLink: withLink,
+          versionId: versionId,
           info: song == null
               ? null
               : ItemSongInfo(
@@ -210,7 +209,6 @@ class SetlistsSync {
       );
     }
 
-    final keep = {for (final p in payloads) p['id'] as String};
     final obsolete = [
       for (final id in remoteById.keys)
         if (!keep.contains(id)) id,
@@ -218,10 +216,73 @@ class SetlistsSync {
     if (obsolete.isNotEmpty) {
       await ctx.client.from('setlist_items').delete().inFilter('id', obsolete);
     }
-    if (payloads.isNotEmpty) {
-      await ctx.client.from('setlist_items').upsert(payloads);
+    for (final payloads in [linked, asTheyAre]) {
+      if (payloads.isNotEmpty) {
+        await ctx.client.from('setlist_items').upsert(payloads);
+      }
     }
   }
+
+  /// The songs among [ids] that an entry of this setlist can link to now: those
+  /// in the organization's repertoire, or for a personal one those this account
+  /// sees.
+  Future<Set<String>> _holdable(String? organizationId, Set<String> ids) async {
+    final asked = [
+      for (final id in ids)
+        if (SyncPolicy.isUuid(id)) id,
+    ];
+    final found = <String>{};
+    for (final chunk in SyncPolicy.chunk(asked, SyncContext.idChunkSize)) {
+      if (organizationId == null) {
+        final rows = await ctx.client
+            .from('song_versions')
+            .select('id')
+            .inFilter('id', chunk);
+        found.addAll([for (final r in rows) r['id'] as String]);
+      } else {
+        final rows = await ctx.client
+            .from('organization_repertoire')
+            .select('version_id')
+            .eq('organization_id', organizationId)
+            .inFilter('version_id', chunk);
+        found.addAll([for (final r in rows) r['version_id'] as String]);
+      }
+    }
+    // A deactivated or missing account is shown less than there is.
+    if (found.length < asked.length) await ctx.ensureAccount();
+    return found;
+  }
+
+  /// [local] with the title, artist, label and key of the backend's entry, all
+  /// four together. It keeps its own when the backend has no real title.
+  static SetlistItem _describedByCloud(
+    SetlistItem local,
+    Map<String, dynamic> cloud,
+  ) {
+    final title = cloud['title_snapshot'] as String?;
+    if (local.titleSnapshot != null && (title == null || title == 'Untitled')) {
+      return local;
+    }
+    return SetlistItem(
+      id: local.id,
+      songId: local.songId,
+      orderIndex: local.orderIndex,
+      keyOverride: local.keyOverride,
+      tempoOverride: local.tempoOverride,
+      notes: local.notes,
+      titleSnapshot: title,
+      artistSnapshot: cloud['artist_snapshot'] as String?,
+      labelSnapshot: cloud['label_snapshot'] as String?,
+      keySnapshot: cloud['key_snapshot'] as String?,
+    );
+  }
+
+  /// Whether what the user can change of an entry is as the cloud has it.
+  static bool _sameEntry(SetlistItem local, Map<String, dynamic> cloud) =>
+      (cloud['position'] as num?)?.toInt() == local.orderIndex &&
+      cloud['key_override'] == local.keyOverride &&
+      (cloud['tempo_override'] as num?)?.toInt() == local.tempoOverride &&
+      cloud['notes'] == local.notes;
 
   Future<void> _pushDelete(SetlistEntry row) async {
     if (row.remoteUpdatedAt == null) {
@@ -264,7 +325,31 @@ class SetlistsSync {
 
   // ---- Pull ---------------------------------------------------------------
 
-  Future<void> pull() async {
+  /// Gives back to the downloaded [items] the song this device still has for an
+  /// entry whose link the cloud emptied (an older app does), when the cloud can
+  /// hold that link and no other entry already has the song. Writes nothing to
+  /// the cloud: the next edit here sends it.
+  List<SetlistItem> _keepForgotten(
+    List<SetlistItem> items,
+    Map<String, SetlistItem> previous,
+    String? organizationId,
+    CloudLinks cloud,
+  ) {
+    final taken = {for (final i in items) i.songId};
+    return [
+      for (final item in items)
+        if (item.songId.isEmpty &&
+            previous[item.id] != null &&
+            cloud.holdable(previous[item.id]!.songId, organizationId) &&
+            taken.add(previous[item.id]!.songId))
+          item.copyWith(songId: previous[item.id]!.songId)
+        else
+          item,
+    ];
+  }
+
+  /// [cloud] is what the version pull of this run saw.
+  Future<void> pull(CloudLinks cloud) async {
     final remote = await ctx.fetchAll(
       (from, to) => ctx.client
           .from('setlists')
@@ -295,33 +380,38 @@ class SetlistsSync {
             );
     }
 
+    // A clean copy that lost a link the cloud still has: the stamp says nothing
+    // changed, so it is asked for again.
+    bool forgot(SetlistEntry? row) =>
+        row != null &&
+        !row.isDirty &&
+        row.deletedAt == null &&
+        setlistFromRow(row).items
+            .any((i) => i.songId.isEmpty && cloud.links.containsKey(i.id));
+
     final changed = [
       for (final entry in stamps.entries)
         if (SyncPolicy.shouldApplyRemote(
-          local: syncRow(entry.key),
-          remoteUpdatedAt: entry.value,
-        ))
+              local: syncRow(entry.key),
+              remoteUpdatedAt: entry.value,
+            ) ||
+            forgot(local[entry.key]))
           entry.key,
     ];
 
     if (changed.isNotEmpty) {
-      // Versions this device can show, and songs that only exist here.
-      final songs = await (_db.select(
-        _db.songs,
-      )..where((t) => t.accountId.equals(_me) & t.deletedAt.isNull())).get();
-      final visible = {
-        for (final s in songs)
-          if (s.remoteUpdatedAt != null) s.id,
-      };
+      // Songs that only exist here.
       final localOnly = {
-        for (final s in songs)
-          if (s.remoteUpdatedAt == null) s.id,
-      };
-      final localOnlyAll = {
-        ...localOnly,
-        ...(await (_db.select(
-          _db.songs,
-        )..where((t) => t.accountId.isNull())).get()).map((s) => s.id),
+        for (final s
+            in await (_db.select(_db.songs)..where(
+                  (t) =>
+                      t.accountId.isNull() |
+                      (t.accountId.equals(_me) &
+                          t.deletedAt.isNull() &
+                          t.remoteUpdatedAt.isNull()),
+                ))
+                .get())
+          s.id,
       };
 
       for (final chunk in SyncPolicy.chunk(changed, 25)) {
@@ -353,15 +443,20 @@ class SetlistsSync {
                       (b['position'] as num?) ?? 0,
                     ),
                   );
-            final items = [
+            var items = [
               for (var i = 0; i < remoteItems.length; i++)
                 setlistItemFromRemote(
                   remoteItems[i],
-                  visibleVersionIds: visible,
-                  localOnlySongIds: localOnlyAll,
+                  localOnlySongIds: localOnly,
                   local: previous[remoteItems[i]['id']],
                 ).copyWith(orderIndex: i),
             ];
+            items = _keepForgotten(
+              items,
+              previous,
+              row['organization_id'] as String?,
+              cloud,
+            );
             final stamp = SyncPolicy.normalizeTimestamp(row['updated_at']);
             await _db
                 .into(_db.setlists)

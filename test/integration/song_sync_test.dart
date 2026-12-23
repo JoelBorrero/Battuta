@@ -166,37 +166,378 @@ void main() {
     });
   }
 
-  group('notes on the real server', () {
-    /// A user of this test alone, removed with everything they made when the
-    /// test ends, also when it fails.
-    Future<TestUser?> passingUser() async {
-      final serviceKey = stack!.serviceRoleKey;
-      if (serviceKey == null) {
-        markTestSkipped('Needs a local stack and its service role key.');
-        return null;
-      }
+  /// A user of one test alone, removed with everything they made when the
+  /// test ends, also when it fails.
+  Future<TestUser?> passingUser([String label = 'snotes']) async {
+    final serviceKey = stack!.serviceRoleKey;
+    if (serviceKey == null) {
+      markTestSkipped('Needs a local stack and its service role key.');
+      return null;
+    }
+    final service = SupabaseClient(
+      stack!.url,
+      serviceKey,
+      authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
+    );
+    final user = await TestUser.signUp(stack!, label);
+    final id = user.id;
+    addTearDown(() async {
+      // Setlists take their entries with them.
+      await service.from('setlists').delete().eq('created_by', id);
+      // Versions take their scores with them.
+      await service.from('song_versions').delete().eq('owner_id', id);
+      await service.from('songs').delete().eq('created_by', id);
+      await service.auth.admin.deleteUser(id);
+      await service.from('profiles').delete().eq('id', id);
+      expect(await service.from('profiles').select().eq('id', id), isEmpty);
+      expect(
+        await service.from('setlists').select().eq('created_by', id),
+        isEmpty,
+      );
+      expect(
+        await service.from('song_versions').select().eq('owner_id', id),
+        isEmpty,
+      );
+      expect(
+        await service.from('songs').select().eq('created_by', id),
+        isEmpty,
+      );
+      await service.dispose();
+      await user.dispose();
+    });
+    return user;
+  }
+
+  /// An organization of this test alone, run by [boss] with [others] in it,
+  /// removed with its setlists and repertoire when the test ends.
+  Future<String> passingOrg(TestUser boss, List<TestUser> others) async {
+    final org = ok(
+      await boss.orgs.createOrganization(
+        'Links ${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    addTearDown(() async {
       final service = SupabaseClient(
         stack!.url,
-        serviceKey,
+        stack!.serviceRoleKey!,
         authOptions: const AuthClientOptions(
           authFlowType: AuthFlowType.implicit,
         ),
       );
-      final user = await TestUser.signUp(stack!, 'snotes');
-      final id = user.id;
-      addTearDown(() async {
-        // Versions take their scores with them.
-        await service.from('song_versions').delete().eq('owner_id', id);
-        await service.from('songs').delete().eq('created_by', id);
-        await service.auth.admin.deleteUser(id);
-        await service.from('profiles').delete().eq('id', id);
-        expect(await service.from('profiles').select().eq('id', id), isEmpty);
-        await service.dispose();
-        await user.dispose();
+      await service.from('organizations').delete().eq('id', org.id);
+      expect(
+        await service.from('organizations').select().eq('id', org.id),
+        isEmpty,
+      );
+      expect(
+        await service.from('setlists').select().eq('organization_id', org.id),
+        isEmpty,
+      );
+      await service.dispose();
+    });
+    for (final other in others) {
+      final link = ok(await boss.orgs.createInviteLink(org.id));
+      ok(await other.orgs.joinWithInviteLink(link.token));
+    }
+    return org.id;
+  }
+
+  group('setlist links on the real server', () {
+    /// A version made with plain requests, and its id.
+    Future<String> makeVersion(
+      TestUser owner,
+      String title, {
+      String visibility = 'private',
+    }) async {
+      final work = await owner.client.rpc(
+        'find_or_create_song',
+        params: {'p_title': title, 'p_artist': 'Links'},
+      );
+      final id = _uuid.v4();
+      await owner.client.from('song_versions').insert({
+        'id': id,
+        'song_id': work,
+        'owner_id': owner.id,
+        'label': 'Original',
+        'visibility': visibility,
+        'key': 'G',
       });
-      return user;
+      return id;
     }
 
+    Future<String> makeSetlist(TestUser u, String? org) async {
+      final id = _uuid.v4();
+      await u.client.from('setlists').insert({
+        'id': id,
+        'created_by': u.id,
+        if (org == null) 'owner_id': u.id else 'organization_id': org,
+        'title': 'Links',
+      });
+      return id;
+    }
+
+    Map<String, dynamic> entry(
+      String id,
+      String setlist,
+      String? org, {
+      int position = 0,
+    }) => {
+      'id': id,
+      'setlist_id': setlist,
+      'organization_id': org,
+      'position': position,
+      'title_snapshot': 'Sent',
+    };
+
+    Future<Map<String, String?>> links(TestUser u, String setlist) async => {
+      for (final r
+          in await u.client
+              .from('setlist_items')
+              .select('id, version_id')
+              .eq('setlist_id', setlist))
+        r['id'] as String: r['version_id'] as String?,
+    };
+
+    Future<void> toRepertoire(TestUser boss, String version, String org) async {
+      await boss.client
+          .from('song_versions')
+          .update({'visibility': 'organizations'})
+          .eq('id', version);
+      await boss.client.from('version_shares').insert({
+        'version_id': version,
+        'organization_id': org,
+      });
+      await boss.client.from('organization_repertoire').insert({
+        'organization_id': org,
+        'version_id': version,
+        'added_by': boss.id,
+      });
+    }
+
+    final refused = throwsA(
+      isA<PostgrestException>().having((e) => e.code, 'code', '42501'),
+    );
+
+    for (final band in [false, true]) {
+      final kind = band ? 'band' : 'personal';
+
+      itest('a $kind entry keeps its link when an upsert leaves it out, and '
+          'two calls leave a mixed setlist right', () async {
+        final user = await passingUser('slinks');
+        if (user == null) return;
+        final org = band ? await passingOrg(user, const []) : null;
+        final version = await makeVersion(user, 'Kept ${_uuid.v4()}');
+        final other = await makeVersion(user, 'Other ${_uuid.v4()}');
+        if (org != null) {
+          await toRepertoire(user, version, org);
+          await toRepertoire(user, other, org);
+        }
+        final setlist = await makeSetlist(user, org);
+        final [linked, added, fresh] = [_uuid.v4(), _uuid.v4(), _uuid.v4()];
+        final items = user.client.from('setlist_items');
+        await items.upsert([
+          {...entry(linked, setlist, org), 'version_id': version},
+        ]);
+
+        await items.upsert([
+          {...entry(linked, setlist, org), 'title_snapshot': 'Changed'},
+        ]);
+        expect(await links(user, setlist), {linked: version});
+
+        // The app's two calls: one with links, one without.
+        await items.upsert([
+          {...entry(added, setlist, org, position: 1), 'version_id': other},
+        ]);
+        await items.upsert([
+          entry(linked, setlist, org),
+          entry(fresh, setlist, org, position: 2),
+        ]);
+        expect(await links(user, setlist), {
+          linked: version,
+          added: other,
+          fresh: null,
+        });
+
+        // Why two: in one list, the row without the key is sent as null.
+        await items.upsert([
+          {...entry(added, setlist, org, position: 1), 'version_id': other},
+          entry(linked, setlist, org),
+        ]);
+        expect((await links(user, setlist))[linked], isNull);
+      });
+    }
+
+    itest('a personal entry linked to a song now hidden is refused with the '
+        'link kept, and accepted with an empty one', () async {
+      final ana = await passingUser('slinks');
+      final ben = await passingUser('slinks');
+      if (ana == null || ben == null) return;
+      final version = await makeVersion(
+        ana,
+        'Hidden ${_uuid.v4()}',
+        visibility: 'public',
+      );
+      final setlist = await makeSetlist(ben, null);
+      final id = _uuid.v4();
+      final items = ben.client.from('setlist_items');
+      await items.upsert([
+        {...entry(id, setlist, null), 'version_id': version},
+      ]);
+      await ana.client
+          .from('song_versions')
+          .update({'visibility': 'private'})
+          .eq('id', version);
+
+      await expectLater(
+        items.upsert([entry(id, setlist, null, position: 3)]),
+        refused,
+      );
+      await expectLater(
+        items.upsert([
+          {...entry(id, setlist, null), 'version_id': version},
+        ]),
+        refused,
+      );
+      expect(await links(ben, setlist), {id: version});
+
+      await items.upsert([
+        {...entry(id, setlist, null), 'version_id': null},
+      ]);
+      expect(await links(ben, setlist), {id: null});
+    });
+
+    itest('deleting a song, and taking it from the repertoire, empties the '
+        'link', () async {
+      final user = await passingUser('slinks');
+      if (user == null) return;
+      final org = await passingOrg(user, const []);
+      final deleted = await makeVersion(user, 'Deleted ${_uuid.v4()}');
+      final taken = await makeVersion(user, 'Taken ${_uuid.v4()}');
+      await toRepertoire(user, taken, org);
+      final personal = await makeSetlist(user, null);
+      final bandList = await makeSetlist(user, org);
+      final [own, ofBand] = [_uuid.v4(), _uuid.v4()];
+      final items = user.client.from('setlist_items');
+      await items.upsert([
+        {...entry(own, personal, null), 'version_id': deleted},
+      ]);
+      await items.upsert([
+        {...entry(ofBand, bandList, org), 'version_id': taken},
+      ]);
+
+      await user.client.from('song_versions').delete().eq('id', deleted);
+      await user.client
+          .from('organization_repertoire')
+          .delete()
+          .eq('organization_id', org)
+          .eq('version_id', taken);
+
+      expect(await links(user, personal), {own: null});
+      expect(await links(user, bandList), {ofBand: null});
+    });
+
+    itest('a member\'s repair of an empty link matches no row without an '
+        'error, and an administrator\'s works', () async {
+      final boss = await passingUser('slinks');
+      final player = await passingUser('slinks');
+      if (boss == null || player == null) return;
+      final org = await passingOrg(boss, [player]);
+      final version = await makeVersion(boss, 'Repaired ${_uuid.v4()}');
+      await toRepertoire(boss, version, org);
+      final setlist = await makeSetlist(boss, org);
+      final id = _uuid.v4();
+      await boss.client.from('setlist_items').upsert([entry(id, setlist, org)]);
+      Future<List<Map<String, dynamic>>> repair(TestUser u) => u.client
+          .from('setlist_items')
+          .update({'version_id': version})
+          .eq('id', id)
+          .eq('setlist_id', setlist)
+          .isFilter('version_id', null)
+          .select('id');
+
+      expect(await repair(player), isEmpty);
+      expect(await links(player, setlist), {id: null});
+      expect(await repair(boss), hasLength(1));
+      expect(await links(boss, setlist), {id: version});
+    });
+
+    for (final band in [false, true]) {
+      final kind = band ? 'band' : 'personal';
+      itest('the app keeps every link of a mixed $kind setlist, through a '
+          'full sync', () async {
+        final user = await passingUser('slinks');
+        if (user == null) return;
+        final org = band ? await passingOrg(user, const []) : null;
+        final device = SongDevice.of(user, canAdminister: (_) => true);
+        addTearDown(device.dispose);
+        final kept = newSong('Kept ${_uuid.v4()}');
+        final gone = newSong('Gone ${_uuid.v4()}');
+        ok(await device.songs.saveSong(kept));
+        ok(await device.songs.saveSong(gone));
+        await device.syncOk();
+        if (org != null) {
+          await toRepertoire(user, kept.id, org);
+          await toRepertoire(user, gone.id, org);
+        }
+        final [first, second, sample] = [_uuid.v4(), _uuid.v4(), _uuid.v4()];
+        final setlist = Setlist(
+          id: _uuid.v4(),
+          title: 'Mixed',
+          organizationId: org,
+          items: [
+            SetlistItem(id: first, songId: kept.id, orderIndex: 0),
+            SetlistItem(id: second, songId: gone.id, orderIndex: 1),
+            SetlistItem(id: sample, songId: 'seed-way-maker', orderIndex: 2),
+          ],
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+        ok(await device.setlists.saveSetlist(setlist));
+        await device.syncOk();
+        expect(await links(user, setlist.id), {
+          first: kept.id,
+          second: gone.id,
+          sample: null,
+        });
+
+        // Deleted elsewhere: the sync of an edit does not send that link.
+        await user.client.from('song_versions').delete().eq('id', gone.id);
+        // An older app empties the other one.
+        await user.client
+            .from('setlist_items')
+            .update({'version_id': null})
+            .eq('id', first);
+        await user.client
+            .from('setlists')
+            .update({'title': 'Mixed'})
+            .eq('id', setlist.id);
+        await device.syncOk();
+        final stored = ok(await device.setlists.getSetlistById(setlist.id));
+        expect(stored.items.first.songId, kept.id);
+        ok(
+          await device.setlists.saveSetlist(stored.copyWith(title: 'Renamed')),
+        );
+        await device.syncOk();
+
+        expect(await links(user, setlist.id), {
+          first: kept.id,
+          second: null,
+          sample: null,
+        });
+        final titles = await user.client
+            .from('setlist_items')
+            .select('title_snapshot')
+            .eq('setlist_id', setlist.id)
+            .order('position', ascending: true);
+        expect([for (final t in titles) t['title_snapshot']].take(2), [
+          kept.title,
+          gone.title,
+        ]);
+      });
+    }
+  });
+
+  group('notes on the real server', () {
     /// Edit times are compared in milliseconds.
     Future<void> tick() =>
         Future<void>.delayed(const Duration(milliseconds: 15));
