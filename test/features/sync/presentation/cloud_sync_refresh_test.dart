@@ -58,6 +58,19 @@ class _ClaimingService extends _Service {
   }
 }
 
+/// Renames an id that was renamed before, then loses the connection.
+class _RenamingService extends _Service {
+  _RenamingService(this.db) : super(CloudSyncResult.offline());
+
+  final AppDatabase db;
+
+  @override
+  Future<CloudSyncResult> syncAll({String? teamId}) async {
+    db.renamedSongIds['song_1'] = 'second';
+    return result;
+  }
+}
+
 void renameThenOffline() {
   test('a sync that renamed songs and went offline reloads them', () async {
     final db = AppDatabase(NativeDatabase.memory());
@@ -178,6 +191,39 @@ void importDuringRename() {
 void main() {
   importDuringRename();
   renameThenOffline();
+
+  test('a second rename of the same old id reloads the lists too', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final songs = InMemorySongRepository(initialSongs: const []);
+    db.renamedSongIds['song_1'] = 'first';
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        songRepositoryProvider.overrideWithValue(songs),
+        cloudSyncServiceProvider.overrideWithValue(_RenamingService(db)),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(repertoireProvider, (_, _) {});
+    expect(await container.read(repertoireProvider.future), isEmpty);
+    await songs.saveSong(
+      Song(
+        id: 'second',
+        title: 'T',
+        artist: 'A',
+        key: 'C',
+        tempo: 90,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    );
+
+    await container.read(cloudSyncProvider.notifier).triggerSync();
+
+    final listed = await container.read(repertoireProvider.future);
+    expect([for (final s in listed) s.id], ['second']);
+  });
   joinsInFlightSync();
   Song song(String id) => Song(
     id: id,

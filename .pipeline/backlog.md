@@ -216,11 +216,15 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   sections? Until decided, never replace stored notes that no longer fit without asking (Transpose & save changes every
   chord).
 - An open editor can hold old notation while a sync pulls newer notes; saving would win everywhere. Watch the row and ask.
-- On a new device "no notation" may mean "not downloaded yet"; a first save must not beat the backend's score.
 - Compare chord lengths too when deciding whether notes still fit, and decide what a transposed preview exports.
 - Then bring Save back, remove the notice, and use stored notation in Song detail, PDF and MIDI.
 - Offline fork: if copying the notes fails, the copy is made without them and says nothing
   (`song_sharing_repository_impl.dart:174-178`).
+- Needs a server change: notes written between the sync's check and a song's delete, or a delete from an older app, still remove them.
+- From part 1b: with two copies of the notes undecided, the cloud's copy goes away if another device deletes the song and this one brings
+  it back.
+- From part 1b: a song whose creation in the cloud was interrupted can stay on one device for good if another device edits and then
+  deletes it (`versions_sync.dart:110`); new notes on it are not sent until the song is edited.
 - From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
 - From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
 - From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
@@ -319,3 +323,13 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - A song editor open since before the first sync renamed its song saves a separate copy if the user signed out meanwhile.
 - No test pins that a follower whose connection failed is not interrupted (`app_router.dart:93`).
 - The integration tests leave test accounts, songs and organizations in the local database: delete what they create.
+
+## Setlist entries that lose their song (found in the 032 part 1b review)
+Older than 032 unless noted. Planned as 037.
+- **Major.** On a shared device, one account has an unsent edit of a band song; another account syncs there and then edits the band
+  setlist: the link to the song is lost for the whole band (`setlists_sync.dart:312`). Two devices syncing at once can cause it too.
+- An entry never sent goes up as "Untitled" when its song left the band, or was deleted, before that sync.
+- A link stays empty when the read right after creating the song in the cloud fails (`versions_sync.dart:231`).
+- A link lost because its song was deleted on the shared device but the deletion was refused comes back only by editing the setlist.
+- A setlist that points to a song deleted elsewhere fails one sync, then recovers.
+- Tests: nothing pins that only UUIDs are asked about, nor that a hidden song's existing link stays (`setlists_sync.dart:144,198`).

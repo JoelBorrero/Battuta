@@ -20,6 +20,38 @@ class StoredNotes {
   final NotesRevision revision;
 }
 
+/// What tells the cloud copy that was shown from a newer one.
+typedef CloudNotesRevision = ({String id, String updatedAt});
+
+/// The other copy of a song's notes: the one in the cloud, while this device
+/// holds different ones.
+class CloudNotes {
+  const CloudNotes({
+    required this.score,
+    required this.editedAt,
+    required this.revision,
+  });
+
+  final Score score;
+  final DateTime editedAt;
+  final CloudNotesRevision revision;
+}
+
+/// What the app knows about the notes of a song.
+class SongNotes {
+  const SongNotes({this.stored, this.cloud, this.mayBeMissing = false});
+
+  /// This device's notes, `null` when it has none.
+  final StoredNotes? stored;
+
+  /// The cloud's copy, `null` unless the user has to choose between the two.
+  final CloudNotes? cloud;
+
+  /// The song is synced, has no notes here, and the sync has not looked for
+  /// them yet: another device may have written some.
+  final bool mayBeMissing;
+}
+
 /// Abstract contract for score CRUD and song-linked storage.
 abstract class ScoreRepository {
   /// Retrieves a Score by its [id].
@@ -28,11 +60,26 @@ abstract class ScoreRepository {
   /// Retrieves the Score associated with a specific [songId].
   Future<Either<Failure, Score?>> getScoreBySongId(String songId);
 
-  /// The notes of the song [songId] on this device, `null` when it has none.
-  Future<Either<Failure, StoredNotes?>> getNotes(String songId);
+  /// The notes of the song [songId] on this device, and the other copy if the
+  /// user has to choose.
+  Future<Either<Failure, SongNotes>> getNotes(String songId);
 
   /// [getNotes], again after every change.
-  Stream<StoredNotes?> watchNotes(String songId);
+  Stream<SongNotes> watchNotes(String songId);
+
+  /// How many songs of the account have two copies of their notes.
+  Stream<int> watchConflictCount();
+
+  /// Keeps one of the two copies of the notes of [songId]: this device's
+  /// ([keepMine], it replaces the cloud's on the next sync) or the cloud's.
+  ///
+  /// Nothing is written unless both copies are still the [shown] ones
+  /// (`notes_changed`). It fails with `not_owner` for a song of somebody else.
+  Future<Either<Failure, void>> resolveConflict(
+    String songId, {
+    required bool keepMine,
+    required SongNotes shown,
+  });
 
   /// Stores the notes of [score] for the song [songId], written for the chords
   /// [writtenFor].

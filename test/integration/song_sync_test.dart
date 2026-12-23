@@ -10,16 +10,24 @@ import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
+import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart';
+import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
+import 'package:battuta/features/score/domain/entities/note_event.dart';
+import 'package:battuta/features/score/domain/entities/rhythmic_value.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
+import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import 'support/song_device.dart';
@@ -27,6 +35,16 @@ import 'support/stack.dart';
 import 'support/test_user.dart';
 
 const _uuid = Uuid();
+
+/// The notes of a cloud `scores` row.
+Score _score(Map<String, dynamic> row) => Score.fromJson({
+  'id': row['id'],
+  'title': row['title'],
+  'timeSignature': row['time_signature'],
+  'keySignature': row['key_signature'],
+  'tempo': row['tempo'],
+  'sections': row['sections'],
+});
 
 Song newSong(
   String title, {
@@ -92,6 +110,26 @@ void main() {
     return d;
   }
 
+  /// Removes the songs [user] made under these titles when the test ends,
+  /// also when it fails.
+  void removeSongsAfter(TestUser user, List<String> titles) {
+    addTearDown(() async {
+      final works = await user.client
+          .from('songs')
+          .select('id')
+          .eq('created_by', user.id)
+          .inFilter('title', titles);
+      final ids = [for (final w in works) w['id'] as String];
+      // Versions take their scores with them.
+      await user.client.from('song_versions').delete().inFilter('song_id', ids);
+      await user.client.from('songs').delete().inFilter('id', ids);
+      expect(
+        await user.client.from('songs').select('id').inFilter('id', ids),
+        isEmpty,
+      );
+    });
+  }
+
   Future<Map<String, dynamic>?> remoteVersion(TestUser u, String id) => u.client
       .from('song_versions')
       .select('*, songs(*)')
@@ -128,10 +166,239 @@ void main() {
     });
   }
 
+  group('notes on the real server', () {
+    /// A user of this test alone, removed with everything they made when the
+    /// test ends, also when it fails.
+    Future<TestUser?> passingUser() async {
+      final serviceKey = stack!.serviceRoleKey;
+      if (serviceKey == null) {
+        markTestSkipped('Needs a local stack and its service role key.');
+        return null;
+      }
+      final service = SupabaseClient(
+        stack!.url,
+        serviceKey,
+        authOptions: const AuthClientOptions(
+          authFlowType: AuthFlowType.implicit,
+        ),
+      );
+      final user = await TestUser.signUp(stack!, 'snotes');
+      final id = user.id;
+      addTearDown(() async {
+        // Versions take their scores with them.
+        await service.from('song_versions').delete().eq('owner_id', id);
+        await service.from('songs').delete().eq('created_by', id);
+        await service.auth.admin.deleteUser(id);
+        await service.from('profiles').delete().eq('id', id);
+        expect(await service.from('profiles').select().eq('id', id), isEmpty);
+        await service.dispose();
+        await user.dispose();
+      });
+      return user;
+    }
+
+    /// Edit times are compared in milliseconds.
+    Future<void> tick() =>
+        Future<void>.delayed(const Duration(milliseconds: 15));
+
+    Song chorded(String title) => newSong(title).copyWith(
+      sections: const [
+        SongSection(
+          id: 'sec-1',
+          name: 'Verse',
+          orderIndex: 0,
+          chords: [ChordCell(root: 'Db', extensions: ['#11'])],
+        ),
+      ],
+    );
+
+    Future<void> write(SongDevice device, String songId, String mark) async {
+      final song = ok(await device.songs.getSongById(songId));
+      final chords = song.toScore();
+      final notes = ok(await device.scores.getNotes(songId));
+      final basis = chordBasisOf(song);
+      ok(
+        await device.scores.saveNotes(
+          songId,
+          chords.copyWith(
+            sections: [
+              for (final section in chords.sections)
+                section.copyWith(
+                  measures: [
+                    for (final measure in section.measures)
+                      measure.copyWith(
+                        events: [
+                          NoteEvent.rest(
+                            id: mark,
+                            rhythmicValue: RhythmicValue.whole,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          expected: notes.stored?.revision,
+          currentBasis: basis,
+          writtenFor: basis,
+        ),
+      );
+    }
+
+    String mark(Score score) =>
+        score.sections.first.measures.first.events.first.id;
+
+    Future<List<Map<String, dynamic>>> cloudScores(TestUser u, String id) =>
+        u.client.from('scores').select().eq('version_id', id);
+
+    itest('the update condition matches the exact stamp only, and '
+        '`created_at` tells a new row from an updated one', () async {
+      final user = await passingUser();
+      if (user == null) return;
+      final device = track(SongDevice.of(user));
+      final song = chorded('Stamps');
+      ok(await device.songs.saveSong(song));
+      await write(device, song.id, 'n1');
+      await device.syncOk();
+      final first = (await cloudScores(user, song.id)).single;
+      final stamp = SyncPolicy.normalizeTimestamp(first['updated_at']);
+
+      // The metadata came back through `jsonb` equal to what was sent.
+      expect(
+        sameChordBasis(
+          (first['metadata'] as Map)[chordBasisKey],
+          chordBasisOf(song),
+        ),
+        isTrue,
+      );
+
+      Future<List<Map<String, dynamic>>> update(String expected) => user.client
+          .from('scores')
+          .update({'tempo': 101})
+          .eq('id', first['id'] as String)
+          .eq('updated_at', expected)
+          .select('updated_at, created_at');
+
+      final changed = await update(stamp);
+      expect(changed, hasLength(1));
+      expect(changed.single['created_at'], first['created_at']);
+      expect(changed.single['updated_at'], isNot(first['updated_at']));
+      expect(await update(stamp), isEmpty, reason: 'the old stamp');
+
+      // Deleted and created again, with the same id.
+      await user.client.from('scores').delete().eq('id', first['id'] as String);
+      await user.client.from('scores').insert({
+        for (final MapEntry(:key, :value) in first.entries)
+          if (key != 'created_at' && key != 'updated_at') key: value,
+      });
+      final again = (await cloudScores(user, song.id)).single;
+      expect(
+        DateTime.parse(
+          again['created_at'] as String,
+        ).isAfter(DateTime.parse(first['created_at'] as String)),
+        isTrue,
+      );
+      expect(
+        DateTime.parse(again['created_at'] as String).isAfter(
+          DateTime.parse(changed.single['updated_at'] as String),
+        ),
+        isTrue,
+      );
+    });
+
+    itest('an update that row security refuses matches no row', () async {
+      final user = await passingUser();
+      if (user == null) return;
+      final other = await passingUser();
+      if (other == null) return;
+      final device = track(SongDevice.of(user));
+      final song = chorded('Refused');
+      ok(await device.songs.saveSong(song));
+      await write(device, song.id, 'n1');
+      await device.syncOk();
+      // Visible to the other account, which does not own it.
+      await user.client
+          .from('song_versions')
+          .update({'visibility': 'public'})
+          .eq('id', song.id);
+      final row = (await cloudScores(other, song.id)).single;
+
+      final changed = await other.client
+          .from('scores')
+          .update({'tempo': 1})
+          .eq('id', row['id'] as String)
+          .eq('updated_at', row['updated_at'] as String)
+          .select('updated_at');
+
+      expect(changed, isEmpty);
+      expect((await cloudScores(user, song.id)).single['tempo'], row['tempo']);
+    });
+
+    itest('two devices keep both copies, converge on the choice and keep the '
+        'notes of a song created again', () async {
+      final user = await passingUser();
+      if (user == null) return;
+      final a = track(SongDevice.of(user));
+      final b = track(await SongDevice.secondDeviceOf(user, stack!));
+      final song = chorded('Two Copies');
+      ok(await a.songs.saveSong(song));
+      await write(a, song.id, 'first');
+      await a.syncOk();
+      await b.syncOk();
+      expect(
+        fittedScore(song, ok(await b.scores.getNotes(song.id)).stored!.score),
+        isNotNull,
+      );
+
+      await write(a, song.id, 'from-a');
+      await tick();
+      await write(b, song.id, 'from-b');
+      await a.syncOk();
+      await b.syncOk();
+      final shown = ok(await b.scores.getNotes(song.id));
+      expect(mark(shown.stored!.score), 'from-b');
+      expect(mark(shown.cloud!.score), 'from-a');
+
+      ok(
+        await b.scores.resolveConflict(song.id, keepMine: true, shown: shown),
+      );
+      await b.syncOk();
+      await a.syncOk();
+      for (final device in [a, b]) {
+        final notes = ok(await device.scores.getNotes(song.id));
+        expect(mark(notes.stored!.score), 'from-b');
+        expect(notes.cloud, isNull);
+      }
+
+      // Deleted on one device while the other still edits it.
+      final held = ok(await b.songs.getSongById(song.id));
+      ok(await b.songs.saveSong(held.copyWith(key: 'D')));
+      ok(await a.songs.deleteSong(song.id));
+      // Clearly after that edit and the notes: `deletedAt` keeps whole seconds.
+      await (a.db.update(a.db.songs)..where((t) => t.id.equals(song.id))).write(
+        SongsCompanion(
+          deletedAt: Value(DateTime.now().add(const Duration(seconds: 2))),
+        ),
+      );
+      await a.syncOk();
+      expect(await remoteVersion(user, song.id), isNull);
+      await b.syncOk();
+      await a.syncOk();
+
+      expect(mark(((await cloudScores(user, song.id)).map(_score)).single),
+          'from-b');
+      expect(
+        mark(ok(await a.scores.getNotes(song.id)).stored!.score),
+        'from-b',
+      );
+    });
+  });
+
   group('own songs', () {
     itest(
       'create, edit, delete and re-sync a version with its score',
       () async {
+        removeSongsAfter(admin, ['Create Edit Delete', 'Renamed']);
         final d = track(SongDevice.of(admin));
         final song = newSong('Create Edit Delete');
         ok(await d.songs.saveSong(song));
@@ -158,7 +425,8 @@ void main() {
             .from('scores')
             .select()
             .eq('version_id', song.id);
-        expect(remoteScore.single['id'], score.id);
+        // A first upload takes the shared id of the version's first notes.
+        expect(remoteScore.single['id'], firstNotesId(song.id));
 
         // Edit locally, sync, and the backend follows.
         ok(await d.songs.saveSong(song.copyWith(key: 'A', title: 'Renamed')));
@@ -248,6 +516,7 @@ void main() {
     itest('a delete loses against a later edit from another device', () async {
       final a = track(SongDevice.of(member));
       final b = track(await SongDevice.secondDeviceOf(member, stack!));
+      removeSongsAfter(member, ['Delete Versus Edit']);
       final song = newSong('Delete Versus Edit');
       ok(await a.songs.saveSong(song));
       await a.syncOk();

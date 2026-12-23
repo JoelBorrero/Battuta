@@ -105,10 +105,18 @@ class DriftSetlistRepository implements SetlistRepository {
   Future<Either<Failure, Setlist>> saveSetlist(Setlist setlist) async {
     try {
       final account = _account;
+      Future<SetlistEntry?> stored() => (db.select(
+        db.setlists,
+      )..where((t) => t.id.equals(setlist.id))).getSingleOrNull();
+      // Asked before the transaction: a check that opened a database stream
+      // inside it would hang the database.
+      final before = await stored();
+      final checked = before != null
+          ? before.organizationId
+          : setlist.organizationId;
+      final denied = _writeDenied(checked);
       return await db.transaction(() async {
-        final existing = await (db.select(
-          db.setlists,
-        )..where((t) => t.id.equals(setlist.id))).getSingleOrNull();
+        final existing = await stored();
         if (existing != null &&
             existing.accountId != null &&
             existing.accountId != account) {
@@ -122,7 +130,10 @@ class DriftSetlistRepository implements SetlistRepository {
         final organizationId = existing != null
             ? existing.organizationId
             : setlist.organizationId;
-        final denied = _writeDenied(organizationId);
+        // Appeared meanwhile under another organization: not what was checked.
+        if (organizationId != checked) {
+          return Left(BackendErrorCode.notAdmin.failure());
+        }
         if (denied != null) return Left(denied);
 
         final localOnly = setlist.id.startsWith(localOnlyIdPrefix);

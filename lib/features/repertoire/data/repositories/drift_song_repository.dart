@@ -384,14 +384,14 @@ class DriftSongRepository implements SongRepository {
           // Never reached the backend: nothing to tell it.
           await (db.delete(db.songs)..where((t) => t.id.equals(current))).go();
         } else {
-          // Keep a tombstone until the delete has been pushed.
+          // Keep a tombstone until the delete has been pushed. The edit time
+          // stays: `deletedAt` is the time of the deletion.
           final update = db.update(db.songs)
             ..where((t) => t.id.equals(current));
           await update.write(
             SongsCompanion(
               deletedAt: Value(DateTime.now()),
               isDirty: const Value(true),
-              editedAtMs: Value(SyncPolicy.nextEditMs(row.editedAtMs)),
             ),
           );
         }

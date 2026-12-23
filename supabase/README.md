@@ -267,6 +267,12 @@ The app keeps every song, score and setlist in Drift and syncs them with this sc
   the device last synced, the later `edited_at` wins; a move alone therefore never discards a pending edit.
   On the device the same value (`editedAtMs`) grows with every save, so a save made while a push is in
   flight keeps the row dirty.
+- **Notes are not "newest wins".** A sync never overwrites a `scores` row or unsynced notes on a device. A push
+  updates a row only where its `updated_at` is still the one the device last saw; when the two copies differ, the
+  device keeps its own, stores the cloud's beside it and the user chooses. A row created again after a deletion is
+  told apart by `created_at`.
+- Deleting a song still deletes its notes, **unless another device edited them after the deletion**. A write between that
+  check and the delete, and a delete from an older app version, can still remove them: closing that needs a server change.
 - **Sharing is pushed separately.** Label, visibility and the `version_shares` diff go out when they changed
   locally (`sharingDirty`), independent of who won the content conflict. A share the backend refuses (for
   example an organization the owner does not belong to) is reported once and the local copy takes the

@@ -8,7 +8,10 @@ library;
 import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
+import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
+import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
@@ -203,19 +206,135 @@ Future<SetlistIdMigration> migrateSetlistIds(
   return SetlistIdMigration(id: newId, itemsJson: newJson);
 }
 
-/// Gives a local score a UUID id (the backend needs one). Returns the id.
-Future<String> migrateScoreId(
+/// Whether the cloud does not have what this row holds: it has unsynced edits,
+/// or it never reached the backend.
+bool isUnsyncedScore(ScoreEntry row) =>
+    row.isDirty || row.remoteUpdatedAt == null;
+
+/// Whether two stored scores hold the same notes, written for the same chords:
+/// the events of each measure and the chord basis. Everything else in a score
+/// comes from the song.
+bool sameNotes({
+  required String sectionsJson,
+  required String metadataJson,
+  required String otherSectionsJson,
+  required String otherMetadataJson,
+}) {
+  Object notes(String sections, String metadata) => [
+    (jsonDecode(metadata) as Map)[chordBasisKey],
+    [
+      // Written by any client: a part that is missing reads as empty, never
+      // as an error that would stop every sync.
+      for (final section in jsonDecode(sections) as List<dynamic>)
+        [
+          for (final measure
+              in (section as Map)['measures'] as List<dynamic>? ?? const [])
+            (measure as Map)['events'],
+        ],
+    ],
+  ];
+  return const DeepCollectionEquality().equals(
+    notes(sectionsJson, metadataJson),
+    notes(otherSectionsJson, otherMetadataJson),
+  );
+}
+
+/// Stores [row] under [id], with [changes] (what they leave out stays as it
+/// is). Call it in a transaction, with [id] free or [row]'s own.
+Future<void> moveScoreRow(
   AppDatabase db,
-  ScoreEntry row, {
+  ScoreEntry row,
+  String id, {
+  ScoresCompanion changes = const ScoresCompanion(),
+}) async {
+  Value<T>? given<T>(Value<T> value) => value.present ? value : null;
+  await (db.delete(db.scores)..where((t) => t.id.equals(row.id))).go();
+  await db
+      .into(db.scores)
+      .insert(
+        row
+            .toCompanion(false)
+            .copyWith(
+              id: Value(id),
+              isDirty: given(changes.isDirty),
+              remoteUpdatedAt: given(changes.remoteUpdatedAt),
+              editedAtMs: given(changes.editedAtMs),
+            ),
+      );
+}
+
+/// Makes [id] free for the notes of the song [songId], in the caller's
+/// transaction: a clean row of that song holding it is deleted (the cloud has
+/// it), an unsynced one gets a new id and counts as never sent. [keep] is the
+/// row that is about to take the id.
+Future<void> freeScoreId(
+  AppDatabase db,
+  String id, {
+  required String songId,
+  String? keep,
   Uuid uuid = const Uuid(),
 }) async {
-  if (SyncPolicy.isUuid(row.id)) return row.id;
-  final newId = uuid.v4();
-  await db.transaction(() async {
-    await db
-        .into(db.scores)
-        .insert(row.toCompanion(true).copyWith(id: Value(newId)));
-    await (db.delete(db.scores)..where((t) => t.id.equals(row.id))).go();
-  });
-  return newId;
+  if (id == keep) return;
+  final other = await (db.select(
+    db.scores,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
+  if (other == null) return;
+  if (other.songId == songId && !isUnsyncedScore(other)) {
+    await (db.delete(db.scores)..where((t) => t.id.equals(id))).go();
+    return;
+  }
+  await moveScoreRow(
+    db,
+    other,
+    uuid.v4(),
+    changes: const ScoresCompanion(
+      isDirty: Value(true),
+      remoteUpdatedAt: Value(null),
+    ),
+  );
 }
+
+/// Gets the score [id], about to be inserted into a cloud that has no notes for
+/// its version, the id it goes up with. One that never reached the backend
+/// takes the first-notes id of its version, so that two devices sending first
+/// notes collide instead of leaving two.
+///
+/// Returns null when this row is not to be sent: it is gone or a tombstone; or
+/// another row of the song has that id, and then it is deleted if both hold the
+/// same notes and otherwise stays unsynced, for the user to choose.
+Future<String?> migrateScoreId(
+  AppDatabase db,
+  String id, {
+  Uuid uuid = const Uuid(),
+}) => db.transaction(() async {
+  Future<ScoreEntry?> stored(String id) =>
+      (db.select(db.scores)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  final row = await stored(id);
+  final songId = row?.songId;
+  if (row == null || songId == null || row.deletedAt != null) return null;
+  if (row.remoteUpdatedAt != null) return row.id;
+
+  var target = firstNotesId(songId);
+  if (row.id == target && SyncPolicy.isUuid(target)) return target;
+  final other = await stored(target);
+  if (other != null && other.songId == songId) {
+    if (other.deletedAt == null &&
+        sameNotes(
+          sectionsJson: row.sectionsJson,
+          metadataJson: row.metadataJson,
+          otherSectionsJson: other.sectionsJson,
+          otherMetadataJson: other.metadataJson,
+        )) {
+      await (db.delete(db.scores)..where((t) => t.id.equals(row.id))).go();
+    }
+    return null;
+  }
+  // The id belongs to something else.
+  if (other != null || !SyncPolicy.isUuid(target)) {
+    if (SyncPolicy.isUuid(row.id)) return row.id;
+    target = uuid.v4();
+  }
+  await moveScoreRow(db, row, target);
+  return target;
+});

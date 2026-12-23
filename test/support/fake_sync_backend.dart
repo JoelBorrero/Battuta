@@ -81,6 +81,15 @@ class FakeSyncBackend extends http.BaseClient {
                 'version_shares': <Object>[],
             },
       ],
+      'scores' => [
+        for (final row in rows)
+          if ((tables['song_versions'] ?? const []).any(
+            (v) =>
+                v['id'] == row['version_id'] &&
+                (v['owner_id'] == userId || v['visibility'] == 'public'),
+          ))
+            row,
+      ],
       _ => rows,
     };
   }

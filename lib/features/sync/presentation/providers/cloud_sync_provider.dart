@@ -11,6 +11,7 @@ import 'package:battuta/features/sync/data/supabase_cloud_sync_service.dart';
 import 'package:battuta/features/sync/domain/models/cloud_sync_result.dart';
 import 'package:battuta/features/sync/domain/services/cloud_sync_service.dart';
 import 'package:battuta/features/sync/domain/services/pinned_versions.dart';
+import 'package:collection/collection.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -87,12 +88,12 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
     state = state.copyWith(status: CloudSyncStatus.syncing, errorMessage: null);
 
     final renames = ref.read(appDatabaseProvider).renamedSongIds;
-    final renamedBefore = renames.length;
+    final renamedBefore = Map.of(renames);
     final result = await service.syncAll(teamId: teamId);
 
     // Versions and setlists pulled from the backend appear in the lists, and
     // renamed songs under their new id, however the sync ended.
-    if (renames.length > renamedBefore ||
+    if (!const MapEquality<String, String>().equals(renames, renamedBefore) ||
         result.isSuccess && result.pulledCount > 0) {
       ref
         ..invalidate(repertoireProvider)

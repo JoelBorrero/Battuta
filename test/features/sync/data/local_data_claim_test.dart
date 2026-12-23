@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
+import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -243,6 +244,98 @@ void main() {
       await song('song_other', account: 'u2', owner: 'u2');
       await song('song_unclaimed');
       expect(await migrateLegacySongIds(db, 'u1'), 0);
+    });
+  });
+
+  group('migrateScoreId', () {
+    const version = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const random = 'bbbbbbbb-0000-4000-8000-000000000002';
+
+    Future<void> score(
+      String id, {
+      String songId = version,
+      String events = 'e1',
+      String? stamp,
+    }) => db
+        .into(db.scores)
+        .insert(
+          ScoresCompanion.insert(
+            id: id,
+            songId: Value(songId),
+            title: 't',
+            timeSignatureJson: '{}',
+            keySignature: 'C',
+            tempo: 100,
+            sectionsJson: jsonEncode([
+              {
+                'measures': [
+                  {
+                    'events': [events],
+                  },
+                ],
+              },
+            ]),
+            updatedAt: DateTime(2026),
+            isDirty: const Value(true),
+            remoteUpdatedAt: Value(stamp),
+          ),
+        );
+
+    Future<List<String>> ids() async =>
+        [for (final s in await db.select(db.scores).get()) s.id]..sort();
+
+    test('gives a row that was never sent the first-notes id of its version, '
+        'whatever id it had', () async {
+      await score(random);
+
+      expect(await migrateScoreId(db, random), firstNotesId(version));
+      expect(await ids(), [firstNotesId(version)]);
+    });
+
+    test('changes nothing but the id', () async {
+      await score(random);
+      await db
+          .update(db.scores)
+          .write(const ScoresCompanion(editedAtMs: Value(1234)));
+      final before = await db.select(db.scores).getSingle();
+
+      await migrateScoreId(db, random);
+
+      expect(
+        await db.select(db.scores).getSingle(),
+        before.copyWith(id: firstNotesId(version)),
+      );
+    });
+
+    test('leaves a row the backend knows', () async {
+      await score(random, stamp: '2026-01-01T00:00:00.000Z');
+
+      expect(await migrateScoreId(db, random), random);
+      expect(await ids(), [random]);
+    });
+
+    test('drops a second row with the same notes', () async {
+      await score(firstNotesId(version));
+      await score(random);
+
+      expect(await migrateScoreId(db, random), isNull);
+      expect(await ids(), [firstNotesId(version)]);
+    });
+
+    test('keeps a second row with other notes, unsent', () async {
+      await score(firstNotesId(version));
+      await score(random, events: 'e2');
+
+      expect(await migrateScoreId(db, random), isNull);
+      expect(await ids(), [firstNotesId(version), random]..sort());
+    });
+
+    test('never takes the id from another song', () async {
+      await score(firstNotesId(version), songId: 'other');
+      await score(random);
+
+      expect(await migrateScoreId(db, random), random);
+      expect(await ids(), [firstNotesId(version), random]..sort());
     });
   });
 

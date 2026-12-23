@@ -389,7 +389,7 @@ void main() {
 
     test('an edited score stays', () async {
       await addSynced();
-      server.tables.remove('scores');
+      server.tables['scores']!.single['deleted_at'] = _stamp;
       duringRemovalCheck(
         () => db
             .update(db.scores)
@@ -614,7 +614,7 @@ void main() {
       await addSynced();
       const deleted = 'aaaaaaaa-0000-4000-8000-000000000003';
       await addSong(deleted);
-      server.tables.remove('scores');
+      server.tables['scores']!.single['deleted_at'] = _stamp;
       server.tables.remove('setlists');
 
       final result = await service.syncAll();

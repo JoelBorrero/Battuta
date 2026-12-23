@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_setlist_repository.dart';
@@ -182,6 +184,25 @@ void main() {
         expect(r.isDirty, isTrue);
       },
     );
+
+    test('deleting keeps the time of the last edit', () async {
+      await songs.saveSong(song('v1'));
+      await db
+          .update(db.songs)
+          .write(
+            const SongsCompanion(
+              remoteUpdatedAt: Value('2026-11-10T10:00:00.000Z'),
+            ),
+          );
+      final edited = (await row('v1')).editedAtMs;
+
+      expect((await songs.deleteSong('v1')).isRight(), isTrue);
+
+      final deleted = await row('v1');
+      expect(deleted.editedAtMs, edited);
+      expect(deleted.deletedAt, isNotNull);
+      expect(deleted.isDirty, isTrue);
+    });
 
     test('deleting a synced version leaves a hidden tombstone', () async {
       await db
@@ -468,6 +489,41 @@ void main() {
         expect((await admin.deleteSetlist('org-list')).isRight(), isTrue);
       },
     );
+
+    test('the administrator check runs outside the save transaction', () async {
+      session.signInAs('u1');
+      final opened = <StreamSubscription<Object>>[];
+      final both = <Future<void>>[];
+      final admin = DriftSetlistRepository(
+        db,
+        session: session,
+        // A check that opens a database stream, as a provider read for the
+        // first time would: inside a transaction, that stream breaks.
+        canAdministerOrganization: (org) {
+          final seen = Completer<void>();
+          both.add(seen.future);
+          opened.add(
+            db.select(db.setlists).watch().listen((rows) {
+              if (rows.length == 2 && !seen.isCompleted) seen.complete();
+            }, onError: seen.completeError),
+          );
+          return true;
+        },
+      );
+
+      for (final id in ['first', 'second']) {
+        final saved = await admin
+            .saveSetlist(setlist(id, org: 'o1'))
+            .timeout(const Duration(seconds: 5));
+        expect(saved.isRight(), isTrue);
+      }
+
+      // Every stream the checks opened goes on working.
+      await Future.wait(both).timeout(const Duration(seconds: 5));
+      for (final subscription in opened) {
+        await subscription.cancel();
+      }
+    });
 
     test('deleting a synced setlist leaves a hidden tombstone', () async {
       session.signInAs('u1');

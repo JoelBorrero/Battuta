@@ -188,17 +188,15 @@ class SongSharingRepositoryImpl implements SongSharingRepository {
   }
 
   /// Stores [row] as a cached version of [account] and returns it. A local
-  /// edit or tombstone of the same version is never overwritten.
+  /// edit or tombstone of the same version is never overwritten. A clean row of
+  /// another account is, as the sync's pull does; its notes stay.
   Future<Song> _cache(Map<String, dynamic> row, String account) async {
     final id = row['id'] as String;
     final current = await (_db.select(
       _db.songs,
     )..where((t) => t.id.equals(id))).getSingleOrNull();
     final keep =
-        current != null &&
-        (current.isDirty ||
-            current.deletedAt != null ||
-            (current.accountId != null && current.accountId != account));
+        current != null && (current.isDirty || current.deletedAt != null);
     if (!keep) {
       await _db
           .into(_db.songs)

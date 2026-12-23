@@ -136,7 +136,31 @@ class SetlistsSync {
     final songs = songIds.isEmpty
         ? const <SongEntry>[]
         : await (_db.select(_db.songs)..where((t) => t.id.isIn(songIds))).get();
-    final songsById = {for (final s in songs) s.id: s};
+    // Another account's copy of a song says nothing to this one, unless the
+    // cloud shows this account that version: then it reads as its own.
+    bool own(SongEntry s) => s.accountId == null || s.accountId == _me;
+    final held = [
+      for (final s in songs)
+        if (!own(s) && SyncPolicy.isUuid(s.id)) s.id,
+    ];
+    final shown = <String>{};
+    for (final chunk in SyncPolicy.chunk(held, SyncContext.idChunkSize)) {
+      final rows = await ctx.client
+          .from('song_versions')
+          .select('id')
+          .inFilter('id', chunk);
+      shown.addAll([for (final v in rows) v['id'] as String]);
+    }
+    // A deactivated or missing account is shown less than there is.
+    if (shown.length < held.length) await ctx.ensureAccount();
+    final songsById = {
+      for (final s in songs)
+        if (own(s) || shown.contains(s.id)) s.id: s,
+    };
+    final otherAccounts = {
+      for (final s in songs)
+        if (!songsById.containsKey(s.id)) s.id,
+    };
 
     final remoteItems = await ctx.client
         .from('setlist_items')
@@ -168,7 +192,12 @@ class SetlistsSync {
           item,
           setlistId: row.id,
           organizationId: row.organizationId,
-          versionId: linkable ? item.songId : null,
+          // A link another account's copy hides stays as the backend has it.
+          versionId: linkable
+              ? item.songId
+              : otherAccounts.contains(local.songId)
+              ? (known?['version_id'] as String?)
+              : null,
           info: song == null
               ? null
               : ItemSongInfo(

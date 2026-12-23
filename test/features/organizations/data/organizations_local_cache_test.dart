@@ -161,6 +161,22 @@ void main() {
     },
   );
 
+  test('clearAllExcept keeps the undecided notes, each under its own '
+      'account', () async {
+    await cache.upsert('u1', CacheKind.scoreConflict, 'song', {'id': 'one'});
+    await cache.upsert('u1', CacheKind.scoresChecked, 'song', {});
+
+    for (final keep in ['u2', null]) {
+      await cache.clearAllExcept(keep);
+    }
+
+    final left = await db.select(db.cacheRecords).get();
+    expect(
+      [for (final row in left) (row.accountId, row.recordKind)],
+      [('u1', CacheKind.scoreConflict)],
+    );
+  });
+
   test('removeScope drops everything of an organization', () async {
     await cache.upsert(
       'u1',

@@ -329,7 +329,7 @@ void notesTests(AppDatabase Function() database) {
     );
 
     Future<StoredNotes?> read(String id) async =>
-        (await notes.getNotes(id)).getOrElse((f) => fail(f.message));
+        (await notes.getNotes(id)).getOrElse((f) => fail(f.message)).stored;
 
     BackendErrorCode? code(Either<Failure, Object?> result) =>
         result.getLeft().toNullable()?.errorCode;
@@ -486,7 +486,10 @@ void notesTests(AppDatabase Function() database) {
       await insertRow('a-dirty-new', dirty: true, edited: 2);
 
       expect((await read(_songId))!.score.id, 'a-dirty-new');
-      expect((await notes.watchNotes(_songId).first)!.score.id, 'a-dirty-new');
+      expect(
+        (await notes.watchNotes(_songId).first).stored!.score.id,
+        'a-dirty-new',
+      );
       final bySong = await notes.getScoreBySongId(_songId);
       expect(bySong.getOrElse((f) => fail(f.message))!.id, 'a-dirty-new');
     });
@@ -501,7 +504,7 @@ void notesTests(AppDatabase Function() database) {
           .write(const SongsCompanion(accountId: Value('u2')));
 
       expect(await read(_songId), isNull);
-      expect(await notes.watchNotes(_songId).first, isNull);
+      expect((await notes.watchNotes(_songId).first).stored, isNull);
       expect(
         (await notes.getScoreBySongId(_songId)).getOrElse((f) => fail('$f')),
         isNull,
@@ -525,7 +528,7 @@ void notesTests(AppDatabase Function() database) {
     test('watchNotes follows a save', () async {
       final a = await addSong();
       final seen = expectLater(
-        notes.watchNotes(a.id).map((n) => n?.score.tempo),
+        notes.watchNotes(a.id).map((n) => n.stored?.score.tempo),
         emitsThrough(111),
       );
       await save(a, tempo: 111);
@@ -543,7 +546,7 @@ void notesTests(AppDatabase Function() database) {
       expect(saved.score.id, firstNotesId(newId));
       expect((await read('song_1'))!.revision, saved.revision);
       expect(
-        (await notes.watchNotes('song_1').first)!.score.id,
+        (await notes.watchNotes('song_1').first).stored!.score.id,
         saved.score.id,
       );
       final bySong = await notes.getScoreBySongId('song_1');

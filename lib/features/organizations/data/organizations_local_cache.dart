@@ -28,6 +28,13 @@ abstract final class CacheKind {
   static const assignment = 'assignment';
   static const absence = 'absence';
   static const repertoire = 'repertoire';
+
+  /// The cloud copy of a song's notes while this device holds different ones
+  /// (record id: the song). Kept at sign-out: see [OrganizationsLocalCache].
+  static const scoreConflict = 'score_conflict';
+
+  /// Songs whose notes the sync has looked for.
+  static const scoresChecked = 'scores_checked';
 }
 
 /// A JSON row to cache: [id] is the entity id, [json] its serialization.
@@ -285,12 +292,17 @@ class OrganizationsLocalCache {
 
   /// Deletes the cache of every account except [keepAccountId] (all of them
   /// when it is `null`). Called on sign-out and when the account changes.
+  ///
+  /// The cloud copies of undecided notes stay, each readable by its own account
+  /// only: for an account that is gone they are the only copy left.
   Future<void> clearAllExcept(String? keepAccountId) {
     return _db.transaction(() async {
       await (_db.delete(_db.cacheRecords)..where(
-            (t) => keepAccountId == null
-                ? const Constant(true)
-                : t.accountId.equals(keepAccountId).not(),
+            (t) =>
+                t.recordKind.equals(CacheKind.scoreConflict).not() &
+                (keepAccountId == null
+                    ? const Constant(true)
+                    : t.accountId.equals(keepAccountId).not()),
           ))
           .go();
       await (_db.delete(_db.cacheRefreshes)..where(

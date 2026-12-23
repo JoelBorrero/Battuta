@@ -11,6 +11,7 @@ import 'package:battuta/core/database/account_scoped_stream.dart';
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/organizations/domain/repositories/account_session.dart';
 import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
@@ -18,6 +19,8 @@ import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/section.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
 import 'package:battuta/features/score/domain/repositories/score_repository.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
+import 'package:battuta/features/sync/data/sync_mappers.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart';
 import 'package:fpdart/fpdart.dart';
@@ -90,9 +93,83 @@ class DriftScoreRepository implements ScoreRepository {
     revision: (editedAtMs: row.editedAtMs, sectionsJson: row.sectionsJson),
   );
 
-  Future<StoredNotes?> _readNotes(String songId) async {
-    final row = await _rowOfCurrentSong(songId);
-    return row == null ? null : _rowToNotes(row);
+  Future<SongNotes> _readNotes(String songId) => db.transaction(() async {
+    final id = await db.currentSongId(songId);
+    final row = await _rowOfSong(id);
+    final stored = row == null ? null : _rowToNotes(row);
+    final account = _session?.userId;
+    final song = await _songRow(id);
+    if (account == null || song == null || _isForeign(song)) {
+      return SongNotes(
+        stored: stored,
+        mayBeMissing:
+            stored == null &&
+            account != null &&
+            song?.remoteUpdatedAt != null &&
+            await _record(account, CacheKind.scoresChecked, id) == null,
+      );
+    }
+    final conflict = await _record(account, CacheKind.scoreConflict, id);
+    return SongNotes(
+      stored: stored,
+      cloud: conflict == null ? null : _readableCloudNotes(conflict),
+      mayBeMissing:
+          stored == null &&
+          song.remoteUpdatedAt != null &&
+          await _record(account, CacheKind.scoresChecked, id) == null,
+    );
+  });
+
+  /// A cache record of [account], decoded.
+  Future<Map<String, dynamic>?> _record(
+    String account,
+    String kind,
+    String id,
+  ) async {
+    final row =
+        await (db.select(db.cacheRecords)..where(
+              (t) =>
+                  t.accountId.equals(account) &
+                  t.recordKind.equals(kind) &
+                  t.recordId.equals(id),
+            ))
+            .getSingleOrNull();
+    return row == null ? null : jsonDecode(row.json) as Map<String, dynamic>;
+  }
+
+  /// [_cloudNotes], or null for a copy that can't be read: it stays recorded,
+  /// and this device's notes are still shown.
+  CloudNotes? _readableCloudNotes(Map<String, dynamic> record) {
+    try {
+      return _cloudNotes(record);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The cloud score of a conflict record.
+  CloudNotes _cloudNotes(Map<String, dynamic> record) {
+    final row = scoreCompanionFromRemote(record);
+    return CloudNotes(
+      score: Score(
+        id: row.id.value,
+        title: row.title.value,
+        composer: row.composer.value,
+        artist: row.artist.value,
+        timeSignature: TimeSignature.fromJson(
+          jsonDecode(row.timeSignatureJson.value) as Map<String, dynamic>,
+        ),
+        keySignature: row.keySignature.value,
+        tempo: row.tempo.value,
+        sections: [
+          for (final s in jsonDecode(row.sectionsJson.value) as List<dynamic>)
+            Section.fromJson(s as Map<String, dynamic>),
+        ],
+        metadata: jsonDecode(row.metadataJson.value) as Map<String, dynamic>,
+      ),
+      editedAt: DateTime.fromMillisecondsSinceEpoch(row.editedAtMs.value),
+      revision: (id: row.id.value, updatedAt: row.remoteUpdatedAt.value!),
+    );
   }
 
   Failure _notOwner(String id) => BackendErrorCode.notOwner.failure(
@@ -159,7 +236,7 @@ class DriftScoreRepository implements ScoreRepository {
   }
 
   @override
-  Future<Either<Failure, StoredNotes?>> getNotes(String songId) async {
+  Future<Either<Failure, SongNotes>> getNotes(String songId) async {
     try {
       return Right(await _readNotes(songId));
     } catch (e, st) {
@@ -173,17 +250,115 @@ class DriftScoreRepository implements ScoreRepository {
   }
 
   @override
-  Stream<StoredNotes?> watchNotes(String songId) => watchForAccount(
+  Stream<SongNotes> watchNotes(String songId) => watchForAccount(
     _session,
     // Read again on every change: the song may be renamed or change owner.
     (_) => db
         .customSelect(
           'SELECT 1 AS notes_changed',
-          readsFrom: {db.songs, db.scores},
+          readsFrom: {db.songs, db.scores, db.cacheRecords},
         )
         .watch()
         .asyncMap((_) => _readNotes(songId)),
   );
+
+  @override
+  Stream<int> watchConflictCount() => watchForAccount(_session, (account) {
+    if (account == null) return Stream.value(0);
+    return db
+        .customSelect(
+          'SELECT COUNT(*) AS conflicts FROM cache_records c '
+          'JOIN songs s ON s.id = c.record_id AND s.deleted_at IS NULL '
+          'WHERE c.account_id = ? AND c.record_kind = ?',
+          variables: [
+            Variable.withString(account),
+            Variable.withString(CacheKind.scoreConflict),
+          ],
+          readsFrom: {db.songs, db.cacheRecords},
+        )
+        .watchSingle()
+        .map((row) => row.read<int>('conflicts'));
+  });
+
+  @override
+  Future<Either<Failure, void>> resolveConflict(
+    String songId, {
+    required bool keepMine,
+    required SongNotes shown,
+  }) async {
+    try {
+      return await db.transaction(() async {
+        final id = await db.currentSongId(songId);
+        final song = await _songRow(id);
+        if (song == null || song.deletedAt != null) {
+          return Left(
+            BackendErrorCode.versionNotFound.failure(
+              message: 'Song with ID "$songId" not found.',
+            ),
+          );
+        }
+        if (_isForeign(song)) return Left(_notOwner(id));
+
+        final account = _session?.userId;
+        final record = account == null
+            ? null
+            : await _record(account, CacheKind.scoreConflict, id);
+        final row = await _rowOfSong(id);
+        // Both copies must be the ones the user looked at.
+        if (record == null ||
+            _cloudNotes(record).revision != shown.cloud?.revision ||
+            row?.id != shown.stored?.score.id ||
+            (row == null ? null : _rowToNotes(row).revision) !=
+                shown.stored?.revision ||
+            (keepMine && row == null)) {
+          return Left(BackendErrorCode.notesChanged.failure());
+        }
+        final cloud = scoreCompanionFromRemote(record);
+        final cloudId = cloud.id.value;
+        await freeScoreId(db, cloudId, songId: id, keep: row?.id);
+        if (keepMine) {
+          // Over the cloud row just seen, with an edit later than both.
+          final later = SyncPolicy.nextEditMs(row!.editedAtMs);
+          await moveScoreRow(
+            db,
+            row,
+            cloudId,
+            changes: ScoresCompanion(
+              isDirty: const Value(true),
+              remoteUpdatedAt: cloud.remoteUpdatedAt,
+              editedAtMs: Value(
+                later > cloud.editedAtMs.value
+                    ? later
+                    : cloud.editedAtMs.value + 1,
+              ),
+            ),
+          );
+        } else {
+          if (row != null) {
+            await (db.delete(
+              db.scores,
+            )..where((t) => t.id.equals(row.id))).go();
+          }
+          await db.into(db.scores).insertOnConflictUpdate(cloud);
+        }
+        await (db.delete(db.cacheRecords)..where(
+              (t) =>
+                  t.accountId.equals(account!) &
+                  t.recordKind.equals(CacheKind.scoreConflict) &
+                  t.recordId.equals(id),
+            ))
+            .go();
+        return const Right(null);
+      });
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to decide the notes of song "$songId": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
 
   @override
   Future<Either<Failure, StoredNotes>> saveNotes(

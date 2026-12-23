@@ -116,17 +116,22 @@ class _App {
   Future<bool> enforce() =>
       container.read(authRepositoryProvider).enforceActiveAccount();
 
-  /// Every song, score and setlist row.
+  /// Every song, score and setlist row, and the undecided copies of notes.
   Future<List<Object>> rows() async => [
     ...await (db.select(
       db.songs,
     )..orderBy([(t) => OrderingTerm.asc(t.id)])).get(),
     ...await db.select(db.scores).get(),
     ...await db.select(db.setlists).get(),
+    ...await (db.select(
+      db.cacheRecords,
+    )..where((t) => t.recordKind.equals('score_conflict'))).get(),
   ];
 
-  Future<int> cacheRows() async =>
-      (await db.select(db.cacheRecords).get()).length;
+  /// The copies of backend rows; the undecided notes are not one.
+  Future<int> cacheRows() async => (await (db.select(
+    db.cacheRecords,
+  )..where((t) => t.recordKind.equals('score_conflict').not())).get()).length;
 
   /// Synced, unsent and never claimed songs, a score, a setlist with notes and
   /// a cached organization.
@@ -192,6 +197,16 @@ class _App {
             recordKind: 'organization',
             recordId: 'org',
             json: '{}',
+          ),
+        );
+    await db
+        .into(db.cacheRecords)
+        .insert(
+          CacheRecordsCompanion.insert(
+            accountId: _me,
+            recordKind: 'score_conflict',
+            recordId: 'synced',
+            json: '{"id":"cloud-copy"}',
           ),
         );
   }

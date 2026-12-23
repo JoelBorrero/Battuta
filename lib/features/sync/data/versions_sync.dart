@@ -10,7 +10,9 @@ library;
 import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:battuta/features/sync/data/sync_context.dart';
 import 'package:battuta/features/sync/data/sync_mappers.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
@@ -23,6 +25,10 @@ bool isRefusedShare(PostgrestException e) {
   final code = e.code ?? '';
   return code == '42501' || code.startsWith('23');
 }
+
+/// The stamp of a handed-back row. It matches nothing in the cloud, so the
+/// pull downloads the version again.
+final _staleStamp = SyncPolicy.normalizeTimestamp(null);
 
 class VersionsSync {
   VersionsSync(this.ctx);
@@ -109,16 +115,22 @@ class VersionsSync {
         }
       } else {
         await _renameWork(workId ?? remote['song_id'] as String, row);
-        await ctx.client
+        final saved = await ctx.client
             .from('song_versions')
             .update(versionUpdatePayload(row, withSharing: row.sharingDirty))
-            .eq('id', row.id);
-        if (row.sharingDirty) await _pushShares(row);
-        final updated = await ctx.client
-            .from('song_versions')
-            .select('updated_at, song_id')
             .eq('id', row.id)
-            .single();
+            .select('updated_at, song_id');
+        if (row.sharingDirty) await _pushShares(row);
+        // The stamp of this write, never of a later read: another device may
+        // write right after it. Zero rows: the version is gone (the read
+        // throws and the edit stays) or the server refused the write.
+        final updated =
+            saved.firstOrNull ??
+            await ctx.client
+                .from('song_versions')
+                .select('updated_at, song_id')
+                .eq('id', row.id)
+                .single();
         stamp = SyncPolicy.normalizeTimestamp(updated['updated_at']);
         workId = updated['song_id'] as String?;
       }
@@ -127,6 +139,17 @@ class VersionsSync {
       // deleted it on another device) creates it again: the edit is kept.
       // The song is the one the version was linked to, or the one with this
       // title and artist (the backend joins exact duplicates).
+      // Its notes went with it: they are sent again. Marked before the insert,
+      // so they still are if the app dies right after it.
+      ctx.ensureCurrent();
+      await (_db.update(
+        _db.scores,
+      )..where((t) => t.songId.equals(row.id) & t.deletedAt.isNull())).write(
+        const ScoresCompanion(
+          isDirty: Value(true),
+          remoteUpdatedAt: Value(null),
+        ),
+      );
       final songId = await _songForNewVersion(row);
       // A fork made offline whose parent is no longer visible (it went
       // private, or was deleted) keeps its content but loses the lineage: the
@@ -187,7 +210,9 @@ class VersionsSync {
       } else if (row.moveDirty) {
         await unmoved(const SongsCompanion(moveDirty: Value(false)));
       }
-      if (stamp != null) {
+      // A stale stamp stays, so that the pull of this run brings what the copy
+      // did not know: the sharing.
+      if (stamp != null && row.remoteUpdatedAt != _staleStamp) {
         await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
           SongsCompanion(remoteUpdatedAt: Value(stamp)),
         );
@@ -198,7 +223,9 @@ class VersionsSync {
             (t) =>
                 t.id.equals(row.id) &
                 t.editedAtMs.equals(row.editedAtMs) &
-                t.sharingDirty.equals(false),
+                t.sharingDirty.equals(false) &
+                // Deleted meanwhile: the deletion is still to be sent.
+                t.deletedAt.isNull(),
           ))
           .write(const SongsCompanion(isDirty: Value(false)));
       if (remote == null) {
@@ -396,25 +423,32 @@ class VersionsSync {
     Map<String, dynamic>? remote,
     String? remoteStamp,
   ) async {
-    var deleteRemote = remoteStamp != null;
+    final deletedAtMs = row.deletedAt!.millisecondsSinceEpoch;
+    var keep = false;
     if (remoteStamp != null) {
-      deleteRemote =
+      keep =
           SyncPolicy.decideDelete(
-            deletedAtMs: row.editedAtMs,
-            knownRemoteUpdatedAt: row.remoteUpdatedAt,
-            remoteUpdatedAt: remoteStamp,
-            remoteEditedMs: SyncPolicy.timestampMs(
-              remote!['edited_at'] ?? remote['updated_at'],
-            ),
-          ) ==
-          DeleteDecision.deleteRemote;
+                deletedAtMs: deletedAtMs,
+                knownRemoteUpdatedAt: row.remoteUpdatedAt,
+                remoteUpdatedAt: remoteStamp,
+                remoteEditedMs: SyncPolicy.timestampMs(
+                  remote!['edited_at'] ?? remote['updated_at'],
+                ),
+              ) ==
+              DeleteDecision.keepRemote ||
+          await _hasNewerNotes(row.id, deletedAtMs);
     }
     ctx.ensureCurrent();
-    if (remoteStamp != null && !deleteRemote) {
-      // Edited elsewhere after the deletion: the edit wins, the pull restores it.
-      await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
-        const SongsCompanion(isDirty: Value(false), deletedAt: Value(null)),
-      );
+    if (keep) {
+      // Edited elsewhere after the deletion: the edit wins. It is pushed at
+      // once, so the real edit times decide and this run's pull brings the
+      // newer copy before the user sees the old one.
+      await _undelete(row);
+      ctx.pulled++;
+      final kept = await (_db.select(
+        _db.songs,
+      )..where((t) => t.id.equals(row.id))).getSingleOrNull();
+      if (kept != null && kept.deletedAt == null) await _pushOne(kept);
       return;
     }
     if (remoteStamp != null) {
@@ -422,6 +456,59 @@ class VersionsSync {
       ctx.pushed++;
     }
     await removeLocal([row.id]);
+  }
+
+  /// Whether another device wrote notes for the version after it was deleted
+  /// here.
+  Future<bool> _hasNewerNotes(String versionId, int deletedAtMs) async {
+    final cloud = await ctx.client
+        .from('scores')
+        .select('id, updated_at, edited_at, deleted_at')
+        .eq('version_id', versionId);
+    final local = {
+      for (final s in await (_db.select(
+        _db.scores,
+      )..where((t) => t.songId.equals(versionId))).get())
+        s.id: s.remoteUpdatedAt,
+    };
+    return cloud.any(
+      (score) =>
+          score['deleted_at'] == null &&
+          SyncPolicy.decideDelete(
+                deletedAtMs: deletedAtMs,
+                knownRemoteUpdatedAt: local[score['id']],
+                remoteUpdatedAt: SyncPolicy.normalizeTimestamp(
+                  score['updated_at'],
+                ),
+                remoteEditedMs: SyncPolicy.timestampMs(
+                  score['edited_at'] ?? score['updated_at'],
+                ),
+              ) ==
+              DeleteDecision.keepRemote,
+    );
+  }
+
+  /// Takes back the deletion of [row].
+  Future<void> _undelete(SongEntry row) async {
+    final deletedAt = row.deletedAt!;
+    // The previous app version moved the edit time to the deletion, which
+    // would beat real edits made before it. `updatedAt` still has the time of
+    // the last one.
+    final movedByDelete = row.editedAtMs >= deletedAt.millisecondsSinceEpoch;
+    final lastEdit = row.updatedAt.isBefore(deletedAt)
+        ? row.updatedAt
+        : deletedAt;
+    await (_db.update(
+      _db.songs,
+    )..where((t) => t.id.equals(row.id) & t.deletedAt.isNotNull())).write(
+      SongsCompanion(
+        deletedAt: const Value(null),
+        isDirty: const Value(true),
+        editedAtMs: movedByDelete
+            ? Value(lastEdit.millisecondsSinceEpoch)
+            : const Value.absent(),
+      ),
+    );
   }
 
   // ---- Pull ---------------------------------------------------------------
@@ -490,6 +577,8 @@ class VersionsSync {
       }
     }
 
+    await _takeBack(stamps.keys.toSet());
+
     final local = await _localRows();
     final changed = [
       for (final entry in stamps.entries)
@@ -548,6 +637,49 @@ class VersionsSync {
 
     await _refreshWorks();
     return stamps.keys.toSet();
+  }
+
+  /// Takes back songs of mine that another account on this device holds, that
+  /// the cloud no longer has and that have notes never sent: nothing else
+  /// would reach those notes. The next push creates the song again, private.
+  Future<void> _takeBack(Set<String> visibleIds) async {
+    Future<List<SongEntry>> held() async {
+      final rows =
+          await (_db.select(_db.songs)..where(
+                (t) =>
+                    t.ownerId.equals(_me) &
+                    t.accountId.equals(_me).not() &
+                    // Never one deleted on this device.
+                    t.deletedAt.isNull() &
+                    t.remoteUpdatedAt.isNotNull(),
+              ))
+              .get();
+      return [
+        for (final row in rows)
+          if (!visibleIds.contains(row.id) && await _hasUnsyncedNotes(row.id))
+            row,
+      ];
+    }
+
+    if ((await held()).isEmpty) return;
+    await ctx.ensureAccount();
+    ctx.ensureCurrent();
+    await _db.transaction(() async {
+      for (final row in await held()) {
+        await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
+          SongsCompanion(
+            accountId: Value(_me),
+            isDirty: const Value(true),
+            // The copy was somebody else's: it says nothing true about the
+            // sharing, and a deleted song must not come back shared.
+            visibility: const Value('private'),
+            sharedOrganizationIdsJson: const Value('[]'),
+            sharingDirty: const Value(false),
+          ),
+        );
+        ctx.pulled++;
+      }
+    });
   }
 
   /// Keeps title and artist (and the creator) of cached versions in step with
@@ -626,6 +758,11 @@ class VersionsSync {
   /// Removes the versions of [ids] that are still clean, synced and not
   /// pinned, and returns how many: one may have been edited or opened while
   /// the account was checked.
+  ///
+  /// A version of mine with unsynced notes stays, marked to be sent again. One
+  /// of somebody else with unsynced notes (the owner's, from before they signed
+  /// out of this device) goes back to the owner's account, out of sight of
+  /// this one.
   Future<int> _removeStillStale(List<String> ids) => _db.transaction(() async {
     final rows =
         await (_db.select(_db.songs)..where(
@@ -638,19 +775,95 @@ class VersionsSync {
             ))
             .get();
     final pinned = ctx.pinnedIds();
-    final still = [
-      for (final row in rows)
-        if (!pinned.contains(row.id)) row.id,
-    ];
-    await removeLocal(still);
-    return still.length;
+    final mine = <String>[];
+    final others = <String>[];
+    final handedBack = <SongEntry>[];
+    for (final row in rows) {
+      if (pinned.contains(row.id)) continue;
+      if (row.ownerId != _me) {
+        if (row.ownerId != null && await _hasUnsyncedNotes(row.id)) {
+          handedBack.add(row);
+        } else {
+          others.add(row.id);
+        }
+      } else if (await _hasUnsyncedNotes(row.id)) {
+        await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
+          const SongsCompanion(isDirty: Value(true)),
+        );
+      } else {
+        mine.add(row.id);
+      }
+    }
+    await removeLocal(mine);
+    await _removeLocal(others, keepUnsyncedScores: true);
+    await _handBack(handedBack);
+    return mine.length + others.length + handedBack.length;
   });
 
+  /// Gives [rows] back to their owner's account, keeping only the notes the
+  /// cloud does not have. Runs in the caller's transaction.
+  Future<void> _handBack(List<SongEntry> rows) async {
+    for (final row in rows) {
+      await (_db.delete(_db.scores)..where(
+            (t) =>
+                t.songId.equals(row.id) &
+                t.isDirty.equals(false) &
+                t.remoteUpdatedAt.isNotNull(),
+          ))
+          .go();
+      await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
+        SongsCompanion(
+          accountId: Value(row.ownerId),
+          // As in [_takeBack]. The stale stamp makes the owner's pull download
+          // the real sharing, if the cloud still has it.
+          visibility: const Value('private'),
+          sharedOrganizationIdsJson: const Value('[]'),
+          remoteUpdatedAt: Value(_staleStamp),
+        ),
+      );
+    }
+    await _removeRecords([for (final row in rows) row.id]);
+  }
+
+  Future<bool> _hasUnsyncedNotes(String versionId) async =>
+      (await (_db.select(_db.scores)..where(
+                (t) => t.songId.equals(versionId) & t.deletedAt.isNull(),
+              ))
+              .get())
+          .any(isUnsyncedScore);
+
   /// Deletes versions (and their scores) from the device.
-  Future<void> removeLocal(List<String> ids) async {
+  Future<void> removeLocal(List<String> ids) =>
+      _removeLocal(ids, keepUnsyncedScores: false);
+
+  Future<void> _removeLocal(
+    List<String> ids, {
+    required bool keepUnsyncedScores,
+  }) async {
     await _db.transaction(() async {
-      await (_db.delete(_db.scores)..where((t) => t.songId.isIn(ids))).go();
+      await (_db.delete(_db.scores)..where(
+            (t) =>
+                t.songId.isIn(ids) &
+                (keepUnsyncedScores
+                    ? t.isDirty.equals(false) & t.remoteUpdatedAt.isNotNull()
+                    : const Constant(true)),
+          ))
+          .go();
       await (_db.delete(_db.songs)..where((t) => t.id.isIn(ids))).go();
+      await _removeRecords(ids);
     });
   }
+
+  /// Forgets what this account recorded about the notes of [ids].
+  Future<void> _removeRecords(List<String> ids) =>
+      (_db.delete(_db.cacheRecords)..where(
+            (t) =>
+                t.accountId.equals(_me) &
+                t.recordKind.isIn(const [
+                  CacheKind.scoreConflict,
+                  CacheKind.scoresChecked,
+                ]) &
+                t.recordId.isIn(ids),
+          ))
+          .go();
 }
