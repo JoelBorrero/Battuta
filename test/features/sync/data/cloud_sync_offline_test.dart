@@ -1,10 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/core/services/supabase_client_manager.dart';
+import 'package:battuta/features/organizations/data/supabase_account_session.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/sync/data/supabase_cloud_sync_service.dart';
@@ -14,58 +14,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../support/fake_sync_backend.dart';
+
 /// An HTTP client for a device in Airplane Mode.
 class _NoNetwork extends http.BaseClient {
-  int calls = 0;
-
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    calls++;
     throw const SocketException('Failed host lookup');
   }
-}
-
-String _jwt(String userId) {
-  String part(Map<String, Object?> json) =>
-      base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
-  final exp =
-      DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
-      1000;
-  return '${part({'alg': 'HS256', 'typ': 'JWT'})}.'
-      '${part({'sub': userId, 'role': 'authenticated', 'exp': exp})}.sig';
-}
-
-/// A client with a restored session that cannot reach any server.
-Future<SupabaseClient> _signedInOfflineClient(
-  String userId,
-  _NoNetwork http,
-) async {
-  final client = SupabaseClient(
-    'http://localhost:54321',
-    'anon',
-    httpClient: http,
-    authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
-  );
-  final exp =
-      DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
-      1000;
-  await client.auth.recoverSession(
-    jsonEncode({
-      'access_token': _jwt(userId),
-      'token_type': 'bearer',
-      'expires_in': 3600,
-      'expires_at': exp,
-      'refresh_token': 'refresh',
-      'user': {
-        'id': userId,
-        'aud': 'authenticated',
-        'app_metadata': <String, Object?>{},
-        'user_metadata': <String, Object?>{},
-        'created_at': '2026-01-01T00:00:00Z',
-      },
-    }),
-  );
-  return client;
 }
 
 void main() {
@@ -107,11 +63,9 @@ void main() {
   test(
     'signed in without a connection: offline, local saves are never blocked',
     () async {
-      final net = _NoNetwork();
-      final client = await _signedInOfflineClient(
-        '11111111-1111-4111-8111-111111111111',
-        net,
-      );
+      final server = FakeSyncBackend('11111111-1111-4111-8111-111111111111')
+        ..online = false;
+      final client = await signedInClient(server.userId, server);
       addTearDown(client.dispose);
       expect(
         client.auth.currentUser?.id,
@@ -123,28 +77,43 @@ void main() {
         clientManager: SupabaseClientManager(),
         clientProvider: () => client,
       );
-      final songs = DriftSongRepository(db);
-      await songs.saveSong(song('before'));
+      // Made before signing in: it belongs to no account yet.
+      await DriftSongRepository(db).saveSong(song('before'));
+      final songs = DriftSongRepository(
+        db,
+        session: SupabaseAccountSession(() => client),
+      );
 
       final result = await service.syncAll();
       expect(result.isOffline, isTrue);
       expect(result.isSuccess, isFalse);
       expect(service.isSyncing, isFalse);
       expect(service.lastSyncedAt, isNull);
-      expect(net.calls, greaterThan(0));
 
-      // Saving keeps working and everything stays queued for the next sync.
+      expect(server.requests, greaterThan(0));
+      // Nothing was claimed: the account could not be checked. The song keeps
+      // its id and stays visible and editable.
+      var row = await db.select(db.songs).getSingle();
+      expect(row.id, 'before');
+      expect(row.accountId, isNull);
+      expect(row.ownerId, isNull);
+      expect((await songs.getAllSongs()).getRight().toNullable(), hasLength(1));
+      expect((await songs.saveSong(song('before'))).isRight(), isTrue);
       expect((await songs.saveSong(song('after'))).isRight(), isTrue);
-      final rows = await db.select(db.songs).get();
-      expect(rows, hasLength(2));
-      expect(rows.every((r) => r.remoteUpdatedAt == null), isTrue);
-      // The claim is local work and survives the failed run.
-      final claimed = rows.firstWhere((r) => r.title == 'Offline before');
-      expect(claimed.ownerId, '11111111-1111-4111-8111-111111111111');
-      expect(claimed.id, isNot('before')); // legacy id replaced by a UUID
+      expect(await db.select(db.songs).get(), hasLength(2));
 
       // A second try after the failure is allowed (the lock was released).
       expect((await service.syncAll()).isOffline, isTrue);
+
+      // The next sync that connects claims it.
+      server.online = true;
+      expect((await service.syncAll()).isSuccess, isTrue);
+      row = await (db.select(
+        db.songs,
+      )..where((t) => t.title.equals('Offline before'))).getSingle();
+      expect(row.accountId, server.userId);
+      expect(row.ownerId, server.userId);
+      expect(row.id, isNot('before')); // legacy id replaced by a UUID
     },
     // postgrest retries every failed read 3 times with real delays
     // (1 s + 2 s + 4 s), and supabase 2.16.5's `from()` ignores

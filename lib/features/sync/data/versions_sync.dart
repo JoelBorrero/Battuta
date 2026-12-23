@@ -277,6 +277,9 @@ class VersionsSync {
         .eq('id', row.id)
         .maybeSingle();
     if (remote == null) return;
+    // A refused share may mean the account was deactivated, and then the
+    // backend shows none of them.
+    await ctx.ensureAccount();
     ctx.ensureCurrent();
     await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
       SongsCompanion(
@@ -500,6 +503,8 @@ class VersionsSync {
             'version_shares(organization_id)',
           )
           .inFilter('id', chunk);
+      // A deactivated account is shown no shares.
+      await ctx.ensureAccount();
       ctx.ensureCurrent();
       await _db.transaction(() async {
         for (final row in rows) {
@@ -532,9 +537,9 @@ class VersionsSync {
         if (!pinned.contains(id)) id,
     ];
     if (stale.isNotEmpty) {
+      await ctx.ensureAccount();
       ctx.ensureCurrent();
-      await removeLocal(stale);
-      ctx.pulled += stale.length;
+      ctx.pulled += await _removeStillStale(stale);
     }
 
     await _refreshWorks();
@@ -606,6 +611,29 @@ class VersionsSync {
     remoteUpdatedAt: row.remoteUpdatedAt,
     deletedAt: row.deletedAt,
   );
+
+  /// Removes the versions of [ids] that are still clean, synced and not
+  /// pinned, and returns how many: one may have been edited or opened while
+  /// the account was checked.
+  Future<int> _removeStillStale(List<String> ids) => _db.transaction(() async {
+    final rows =
+        await (_db.select(_db.songs)..where(
+              (t) =>
+                  t.id.isIn(ids) &
+                  t.accountId.equals(_me) &
+                  t.isDirty.equals(false) &
+                  t.deletedAt.isNull() &
+                  t.remoteUpdatedAt.isNotNull(),
+            ))
+            .get();
+    final pinned = ctx.pinnedIds();
+    final still = [
+      for (final row in rows)
+        if (!pinned.contains(row.id)) row.id,
+    ];
+    await removeLocal(still);
+    return still.length;
+  });
 
   /// Deletes versions (and their scores) from the device.
   Future<void> removeLocal(List<String> ids) async {

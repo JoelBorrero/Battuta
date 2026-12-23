@@ -300,6 +300,8 @@ class SetlistsSync {
             .from('setlists')
             .select('*, setlist_items!setlist_items_setlist_fkey(*)')
             .inFilter('id', chunk);
+        // A deactivated account is shown its setlists without their entries.
+        await ctx.ensureAccount();
         ctx.ensureCurrent();
         await _db.transaction(() async {
           for (final row in rows) {
@@ -380,9 +382,20 @@ class SetlistsSync {
       visibleIds: stamps.keys.toSet(),
     );
     if (stale.isNotEmpty) {
+      await ctx.ensureAccount();
       ctx.ensureCurrent();
-      await (_db.delete(_db.setlists)..where((t) => t.id.isIn(stale))).go();
-      ctx.pulled += stale.length;
+      // Only the ones still clean: one may have been edited while the account
+      // was checked.
+      ctx.pulled +=
+          await (_db.delete(_db.setlists)..where(
+                (t) =>
+                    t.id.isIn(stale) &
+                    t.accountId.equals(_me) &
+                    t.isDirty.equals(false) &
+                    t.deletedAt.isNull() &
+                    t.remoteUpdatedAt.isNotNull(),
+              ))
+              .go();
     }
   }
 }

@@ -4,8 +4,9 @@
 /// UI, always usable offline) and the Supabase schema where a song is a *work*
 /// with many *versions*. A local song row is one version.
 ///
-/// A run goes: claim local-mode data for the signed-in account, give legacy
-/// rows UUID ids, **push** the account's dirty versions, scores and setlists
+/// A run goes: check that the account still exists and is active (again before
+/// anything is removed from the device), claim local-mode data for the
+/// signed-in account, give legacy rows UUID ids, **push** the account's dirty versions, scores and setlists
 /// (last write wins against edits made on another device), then **pull** what
 /// changed on the backend and remove what is no longer visible. It never blocks
 /// local saves: without a session or a connection it returns an offline result
@@ -98,6 +99,9 @@ class SupabaseCloudSyncService implements CloudSyncService {
       pinnedIds: () => pinned?.ids ?? const {},
     );
     try {
+      // Before anything else: a gone or deactivated account must claim, send
+      // and remove nothing.
+      await ctx.ensureAccount();
       if (push) {
         ctx.ensureCurrent();
         await claimLocalData(db, accountId);
@@ -131,6 +135,9 @@ class SupabaseCloudSyncService implements CloudSyncService {
       return CloudSyncResult.failure(
         error: 'The signed-in account changed during the sync.',
       );
+    } on AccountMissingException catch (e) {
+      AppLogger.info('Cloud sync stopped: the account was not found.');
+      return CloudSyncResult.failure(error: e.message);
     } catch (e, st) {
       final failure = mapBackendError(e, st);
       if (failure.errorCode == BackendErrorCode.offline) {

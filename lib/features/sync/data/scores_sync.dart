@@ -222,9 +222,19 @@ class ScoresSync {
       });
     }
     if (stale.isNotEmpty) {
+      await ctx.ensureAccount();
       ctx.ensureCurrent();
-      await (_db.delete(_db.scores)..where((t) => t.id.isIn(stale))).go();
-      ctx.pulled += stale.length;
+      // Only the ones still clean: one may have been edited while the account
+      // was checked.
+      ctx.pulled +=
+          await (_db.delete(_db.scores)..where(
+                (t) =>
+                    t.id.isIn(stale) &
+                    t.isDirty.equals(false) &
+                    t.deletedAt.isNull() &
+                    t.remoteUpdatedAt.isNotNull(),
+              ))
+              .go();
     }
   }
 }
