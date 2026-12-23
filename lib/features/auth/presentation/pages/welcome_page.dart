@@ -5,6 +5,7 @@ import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/features/auth/presentation/providers/account_notice_provider.dart';
 import 'package:battuta/features/auth/presentation/providers/app_entry_provider.dart';
+import 'package:battuta/features/auth/presentation/widgets/account_form.dart';
 import 'package:battuta/features/auth/presentation/widgets/pending_invite_note.dart';
 import 'package:battuta/features/organizations/presentation/providers/pending_invite_provider.dart';
 import 'package:battuta/features/organizations/presentation/widgets/paste_invite_dialog.dart';
@@ -51,11 +52,11 @@ class WelcomePage extends ConsumerWidget {
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  if (notice == AccountNotice.deactivated) ...[
+                  if (notice != null) ...[
                     const SizedBox(height: 16),
                     Text(
-                      l10n.accountDeactivatedNotice,
-                      key: const ValueKey('welcome_deactivated_message'),
+                      accountNoticeText(l10n, notice),
+                      key: ValueKey('welcome_${notice.name}_message'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: theme.colorScheme.error,

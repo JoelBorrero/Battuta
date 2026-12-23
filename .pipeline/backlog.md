@@ -113,8 +113,6 @@ Product / ops:
 ## From 012: profile photos
 - Not tried on a device: "Take photo" (camera) and iOS. Choose → crop → save / replace / remove and the logo
   were verified on Android.
-- A session whose user no longer exists (e.g. after `supabase db reset`) stays "signed in": the profile says
-  "connect to the internet" instead of signing out. Treat a missing profile for a signed-in user as signed out.
 - A deactivated user's old photo object stays in Storage (unlinked, unguessable path); needs a server-side
   cleanup job (with the email scrub from 002).
 - The logo folder check accepts any uuid text form (uppercase, braced), only under the admin's own
@@ -309,3 +307,15 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - Tests: nothing pins the artist comparison, the `canEditTitleBy` guard (`song_repository.dart:49-51`), the names copied after "Move to
   another song" (`song_editor_page.dart:365`) or the double-tap guard of Transpose & save (`song_detail_page.dart:83`).
 - **Owner, default to confirm:** the question offers Replace and Cancel only, without "Open the newer one".
+
+## From 034: signing out when the account no longer exists
+- **Owner question:** songs of a gone account can't be recovered in the app, and a backup of them pasted under a new account on the same
+  device is refused. Offer to move them to the device's own songs? Default: no.
+- **Owner question:** after any sign-out the old account's setlist titles can stay visible until a restart. Hide them at once?
+  Recommended: yes.
+- A user who never chose "Continue offline" is sent to the welcome page from any screen when the session ends, and so is anyone whose
+  account is deactivated or gone: a typed song or a performance is lost.
+- A half-typed search on the starting screen is lost when the session-ended message shows.
+- A song editor open since before the first sync renamed its song saves a separate copy if the user signed out meanwhile.
+- No test pins that a follower whose connection failed is not interrupted (`app_router.dart:93`).
+- The integration tests leave test accounts, songs and organizations in the local database: delete what they create.

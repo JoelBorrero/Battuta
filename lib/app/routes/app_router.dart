@@ -36,6 +36,8 @@ import 'package:battuta/features/score/presentation/pages/score_editor_page.dart
 import 'package:battuta/features/settings/presentation/pages/settings_page.dart';
 import 'package:battuta/features/sharing/presentation/pages/discover_page.dart';
 import 'package:battuta/features/sharing/presentation/pages/song_work_page.dart';
+import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
+import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
 import 'package:battuta/features/team/presentation/pages/team_page.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -79,7 +81,20 @@ GoRouter appRouter(Ref ref) {
     );
   }
 
-  return GoRouter(
+  late final GoRouter router;
+
+  // Whether the app may leave for the welcome screen by itself: no page, sheet
+  // or dialog on top of the current location, and no Live session going on.
+  bool interruptible() {
+    if (router.canPop()) return false;
+    if (!ref.exists(liveSyncControllerProvider)) return true;
+    final live = ref.read(liveSyncControllerProvider);
+    return live.followingAddress == null &&
+        (live.status == LiveSyncStatus.disconnected ||
+            live.status == LiveSyncStatus.error);
+  }
+
+  router = GoRouter(
     initialLocation: AppRoutes.initial,
     debugLogDiagnostics: false,
     refreshListenable: refresh,
@@ -105,9 +120,10 @@ GoRouter appRouter(Ref ref) {
       }
       final target = resolveAppRedirect(
         entry: entry,
-        hasNotice: ref.read(accountNoticeProvider) != null,
+        notice: ref.read(accountNoticeProvider),
         location: location,
         pendingInviteToken: ref.read(pendingInviteTokenProvider),
+        interruptible: interruptible(),
       );
       return target ?? (location != state.uri.path ? location : null);
     },
@@ -298,4 +314,26 @@ GoRouter appRouter(Ref ref) {
       ),
     ],
   );
+
+  // Coming back to the starting location by a pop runs no redirect, so a
+  // waiting "session ended" message is looked at again after each move.
+  void showWaitingNotice() {
+    if (ref.read(accountNoticeProvider) != AccountNotice.sessionEnded) return;
+    // Once the frame has built the new pages.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!ref.mounted ||
+          ref.read(appEntryProvider) != AppEntry.offline ||
+          ref.read(accountNoticeProvider) != AccountNotice.sessionEnded ||
+          router.routerDelegate.currentConfiguration.uri.path !=
+              AppRoutes.initial ||
+          !interruptible()) {
+        return;
+      }
+      refresh.value++;
+    });
+  }
+
+  router.routerDelegate.addListener(showWaitingNotice);
+  ref.onDispose(() => router.routerDelegate.removeListener(showWaitingNotice));
+  return router;
 }

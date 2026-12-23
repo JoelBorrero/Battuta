@@ -13,6 +13,7 @@ class CloudSyncResult extends Equatable {
     required this.pushedCount,
     required this.pulledCount,
     this.errorMessage,
+    this.accountUnavailable = false,
     required this.timestamp,
   });
 
@@ -46,6 +47,7 @@ class CloudSyncResult extends Equatable {
   /// Sync operation failed due to a server or validation error.
   factory CloudSyncResult.failure({
     required String error,
+    bool accountUnavailable = false,
     DateTime? timestamp,
   }) {
     return CloudSyncResult(
@@ -54,6 +56,7 @@ class CloudSyncResult extends Equatable {
       pushedCount: 0,
       pulledCount: 0,
       errorMessage: error,
+      accountUnavailable: accountUnavailable,
       timestamp: timestamp ?? DateTime.now(),
     );
   }
@@ -65,6 +68,9 @@ class CloudSyncResult extends Equatable {
   final String? errorMessage;
   final DateTime timestamp;
 
+  /// The run stopped because the server has no active account for the session.
+  final bool accountUnavailable;
+
   int get totalAffected => pushedCount + pulledCount;
 
   @override
@@ -74,6 +80,7 @@ class CloudSyncResult extends Equatable {
     pushedCount,
     pulledCount,
     errorMessage,
+    accountUnavailable,
     timestamp,
   ];
 }

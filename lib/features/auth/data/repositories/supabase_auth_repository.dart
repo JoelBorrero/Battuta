@@ -22,14 +22,17 @@ class SupabaseAuthRepository implements AuthRepository {
     this.clientProvider,
     ProfileRemoteDataSource? profileSource,
     this.onDeactivated,
+    this.onAccountGone,
+    this.onSessionEnded,
   }) {
     _profiles = profileSource ?? SupabaseProfileRemoteDataSource(() => _client);
     _activeGuard = ActiveAccountGuard(
+      currentUserId: () => _client?.auth.currentUser?.id,
       fetchProfile: _profiles.fetchMyProfile,
-      signOut: () async {
-        onDeactivated?.call();
-        await signOut();
-      },
+      isUserGone: _isUserGone,
+      signOut: signOut,
+      onDeactivated: onDeactivated,
+      onGone: onAccountGone,
     );
   }
 
@@ -43,6 +46,17 @@ class SupabaseAuthRepository implements AuthRepository {
 
   /// Called when a deactivated account is signed out by the guard.
   final void Function()? onDeactivated;
+
+  /// Called when the guard signs out an account that no longer exists.
+  final void Function()? onAccountGone;
+
+  /// Called when a session ends without anybody signing out: it expired, or
+  /// the server no longer accepts it.
+  final void Function()? onSessionEnded;
+
+  /// Ended sessions already reported. The SDK replays its past events to every
+  /// new listener.
+  static final Expando<bool> _reported = Expando<bool>();
 
   /// Overrides how the client is obtained (integration tests).
   final supa.SupabaseClient? Function()? clientProvider;
@@ -68,14 +82,29 @@ class SupabaseAuthRepository implements AuthRepository {
     }
     return client.auth.onAuthStateChange.asyncMap((data) async {
       final user = data.session?.user;
-      if (user == null) return null;
-      // A restored or new session of a deactivated account is ended at once.
+      if (user == null) {
+        _reportEndedSession(data);
+        return null;
+      }
+      // A restored or new session of a deactivated or gone account is ended
+      // at once.
       final checkProfile =
           data.event == supa.AuthChangeEvent.initialSession ||
           data.event == supa.AuthChangeEvent.signedIn;
       if (checkProfile && !await _activeGuard.enforce()) return null;
       return _mapUser(user);
     });
+  }
+
+  void _reportEndedSession(supa.AuthState data) {
+    // Only the SDK's own sign-outs: ours and the user's are `userInitiated`,
+    // and a connection failure does not sign out at all.
+    final involuntary =
+        data.signOutReason == supa.SignOutReason.sessionExpired ||
+        data.signOutReason == supa.SignOutReason.sessionMissing;
+    if (!involuntary || _reported[data] == true) return;
+    _reported[data] = true;
+    onSessionEnded?.call();
   }
 
   @override
@@ -241,7 +270,24 @@ class SupabaseAuthRepository implements AuthRepository {
   @override
   Future<UserProfile?> fetchMyProfile() async {
     if (_client?.auth.currentUser == null) return null;
-    return _profiles.fetchMyProfile();
+    final profile = await _profiles.fetchMyProfile();
+    // A signed-in account without a profile may be gone.
+    if (profile == null) unawaited(_activeGuard.enforce());
+    return profile;
+  }
+
+  /// The server's own answer that the signed-in user does not exist. Every
+  /// other error is thrown: it proves nothing.
+  Future<bool> _isUserGone() async {
+    final auth = _client?.auth;
+    final token = auth?.currentSession?.accessToken;
+    if (auth == null || token == null) return false;
+    try {
+      await auth.getUser(token);
+      return false;
+    } on supa.AuthApiException catch (e) {
+      return e.code == 'user_not_found';
+    }
   }
 
   @override
@@ -276,10 +322,9 @@ class SupabaseAuthRepository implements AuthRepository {
     await signOut();
   }
 
-  /// Signs the account out when its profile is deactivated. Returns `false`
-  /// in that case. For app start-up; sign-in and the auth state stream
-  /// already apply it.
-  Future<bool> enforceActiveAccount() => _activeGuard.enforce();
+  @override
+  Future<bool> enforceActiveAccount({bool waitAgain = true}) =>
+      _activeGuard.enforce(waitAgain: waitAgain);
 
   supa.SupabaseClient _requireClient() {
     final client = _client;

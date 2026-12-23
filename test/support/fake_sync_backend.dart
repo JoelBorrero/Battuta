@@ -12,7 +12,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Answers the sync's requests from in-memory tables.
 class FakeSyncBackend extends http.BaseClient {
   FakeSyncBackend(this.userId)
-    : profile = {'id': userId, 'deactivated_at': null};
+    : profile = {
+        'id': userId,
+        'username': 'me',
+        'display_name': 'Me',
+        'deactivated_at': null,
+      };
 
   final String userId;
 
@@ -28,10 +33,20 @@ class FakeSyncBackend extends http.BaseClient {
   /// Rows per table.
   final Map<String, List<Map<String, Object?>>> tables = {};
 
+  /// Tables whose inserts the row level security policies refuse.
+  final Set<String> refusedInserts = {};
+
   /// Every request that changes something, as `METHOD name`.
   final List<String> writes = [];
 
   int profileReads = 0;
+
+  /// Answers the auth endpoints (`user`, `token`, `logout`) with a status and
+  /// a raw body. Without it the signed-in user exists and sign-out works.
+  FutureOr<(int, String)> Function(String endpoint)? authAnswer;
+
+  /// Times the server was asked whether the user exists.
+  int userReads = 0;
 
   /// Requests tried, with or without a connection.
   int requests = 0;
@@ -84,13 +99,27 @@ class FakeSyncBackend extends http.BaseClient {
     final rpc = request.url.pathSegments.contains('rpc');
     await onRequest?.call(request.method, name, request.url);
 
+    if (request.url.pathSegments.contains('auth')) {
+      if (name == 'user') userReads++;
+      final (status, body) =
+          await authAnswer?.call(name) ??
+          (name == 'logout' ? (204, '') : (200, jsonEncode(_user(userId))));
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(body)),
+        status,
+        request: request,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+
     if (rpc) {
       if (name == 'my_organizations') return _answer(request, 200, const []);
       writes.add('${request.method} $name');
       return _answer(request, 200, '99999999-9999-4999-8999-999999999999');
     }
     if (request.method != 'GET') {
-      if (!_active && request.method == 'POST') {
+      if (request.method == 'POST' &&
+          (!_active || refusedInserts.contains(name))) {
         return _answer(request, 403, {
           'message': 'new row violates row-level security policy',
           'code': '42501',
@@ -168,6 +197,14 @@ String _jwt(String userId, int exp) {
       '${part({'sub': userId, 'role': 'authenticated', 'exp': exp})}.sig';
 }
 
+Map<String, Object?> _user(String id) => {
+  'id': id,
+  'aud': 'authenticated',
+  'app_metadata': <String, Object?>{},
+  'user_metadata': <String, Object?>{},
+  'created_at': '2026-01-01T00:00:00Z',
+};
+
 /// A client with a restored session of [userId] that talks to [server].
 Future<SupabaseClient> signedInClient(
   String userId,
@@ -189,13 +226,7 @@ Future<SupabaseClient> signedInClient(
       'expires_in': 3600,
       'expires_at': exp,
       'refresh_token': 'refresh',
-      'user': {
-        'id': userId,
-        'aud': 'authenticated',
-        'app_metadata': <String, Object?>{},
-        'user_metadata': <String, Object?>{},
-        'created_at': '2026-01-01T00:00:00Z',
-      },
+      'user': _user(userId),
     }),
   );
   return client;

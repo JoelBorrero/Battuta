@@ -2582,6 +2582,14 @@
   "@accountDeactivatedNotice": {
     "description": "Message when an account is deactivated"
   },
+  "accountGoneNotice": "This account no longer exists, so you were signed out. Its songs are still stored on this device, but they can''t be opened.",
+  "@accountGoneNotice": {
+    "description": "Welcome and sign-in pages, after signing out an account that no longer exists"
+  },
+  "sessionEndedNotice": "Your session ended. Sign in again.",
+  "@sessionEndedNotice": {
+    "description": "Welcome and sign-in pages, after a session ended without the user signing out"
+  },
   "signInPageTitle": "Sign in",
   "@signInPageTitle": {
     "description": "Sign in page title"

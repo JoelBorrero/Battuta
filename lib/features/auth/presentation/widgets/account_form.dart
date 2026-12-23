@@ -19,6 +19,14 @@ import 'package:go_router/go_router.dart';
 
 enum AccountFormMode { signIn, createAccount }
 
+/// What the welcome and sign-in pages say about the session that ended.
+String accountNoticeText(AppLocalizations l10n, AccountNotice notice) =>
+    switch (notice) {
+      AccountNotice.deactivated => l10n.accountDeactivatedNotice,
+      AccountNotice.gone => l10n.accountGoneNotice,
+      AccountNotice.sessionEnded => l10n.sessionEndedNotice,
+    };
+
 class AccountForm extends ConsumerStatefulWidget {
   const AccountForm({
     required this.mode,
@@ -256,10 +264,10 @@ class _AccountFormState extends ConsumerState<AccountForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (notice == AccountNotice.deactivated)
+        if (notice != null)
           _Message(
-            key: const ValueKey('auth_deactivated_message'),
-            text: l10n.accountDeactivatedNotice,
+            key: ValueKey('auth_${notice.name}_message'),
+            text: accountNoticeText(l10n, notice),
             color: theme.colorScheme.error,
           ),
         if (_error != null)

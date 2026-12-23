@@ -548,6 +548,65 @@ void main() {
     });
   });
 
+  test(
+    'an account deactivated as a rename is sent keeps the new title',
+    () async {
+      const work = 'dddddddd-0000-4000-8000-000000000001';
+      await addSynced();
+      await db
+          .update(db.songs)
+          .write(
+            const SongsCompanion(
+              title: Value('New title'),
+              songWorkId: Value(work),
+              isDirty: Value(true),
+            ),
+          );
+      server.tables['songs'] = [
+        {'id': work, 'title': 'Old title', 'artist': 'a', 'created_by': _me},
+      ];
+      server.onRequest = (method, name, url) {
+        if (method != 'GET') {
+          server.profile = {'id': _me, 'deactivated_at': _stamp};
+        }
+      };
+
+      final result = await service.syncAll();
+
+      expect((await db.select(db.songs).getSingle()).title, 'New title');
+      expect(result.errorMessage, 'Sync failed: account_deactivated');
+    },
+  );
+
+  test('sharing changed while a refused share is looked up stays', () async {
+    await addSynced();
+    await db
+        .update(db.songs)
+        .write(
+          const SongsCompanion(
+            visibility: Value('organizations'),
+            sharedOrganizationIdsJson: Value('["org"]'),
+            isDirty: Value(true),
+            sharingDirty: Value(true),
+          ),
+        );
+    server.refusedInserts.add('version_shares');
+    server.onRequest = (method, name, url) async {
+      if (url.queryParameters['select']?.startsWith('label') ?? false) {
+        await db
+            .update(db.songs)
+            .write(const SongsCompanion(label: Value('changed meanwhile')));
+      }
+    };
+
+    await service.syncAll();
+
+    final song = await db.select(db.songs).getSingle();
+    expect(song.label, 'changed meanwhile');
+    expect(song.visibility, 'organizations');
+    expect(song.sharingDirty, isTrue);
+  });
+
   group('a normal account', () {
     test('removes what was deleted elsewhere, asking for the profile before '
         'each removal', () async {

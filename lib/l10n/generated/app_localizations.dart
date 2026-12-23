@@ -3306,6 +3306,18 @@ abstract class AppLocalizations {
   /// **'This account was deactivated and signed out. Its history is kept.'**
   String get accountDeactivatedNotice;
 
+  /// Welcome and sign-in pages, after signing out an account that no longer exists
+  ///
+  /// In en, this message translates to:
+  /// **'This account no longer exists, so you were signed out. Its songs are still stored on this device, but they can\'\'t be opened.'**
+  String get accountGoneNotice;
+
+  /// Welcome and sign-in pages, after a session ended without the user signing out
+  ///
+  /// In en, this message translates to:
+  /// **'Your session ended. Sign in again.'**
+  String get sessionEndedNotice;
+
   /// Sign in page title
   ///
   /// In en, this message translates to:

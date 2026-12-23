@@ -99,6 +99,11 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
         ..invalidate(setlistsProvider);
     }
 
+    // The guard signs the account out if it finds the same.
+    if (result.accountUnavailable) {
+      ref.read(authRepositoryProvider).enforceActiveAccount().ignore();
+    }
+
     if (result.isSuccess) {
       state = state.copyWith(
         status: CloudSyncStatus.success,

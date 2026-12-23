@@ -1831,6 +1831,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'This account was deactivated and signed out. Its history is kept.';
 
   @override
+  String get accountGoneNotice =>
+      'This account no longer exists, so you were signed out. Its songs are still stored on this device, but they can\'t be opened.';
+
+  @override
+  String get sessionEndedNotice => 'Your session ended. Sign in again.';
+
+  @override
   String get signInPageTitle => 'Sign in';
 
   @override

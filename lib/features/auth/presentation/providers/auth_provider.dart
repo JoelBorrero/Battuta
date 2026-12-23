@@ -28,11 +28,13 @@ final supabaseClientManagerProvider = Provider<SupabaseClientManager>((ref) {
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final clientManager = ref.watch(supabaseClientManagerProvider);
+  void show(AccountNotice notice) =>
+      ref.read(accountNoticeProvider.notifier).show(notice);
   return SupabaseAuthRepository(
     clientManager: clientManager,
-    onDeactivated: () => ref
-        .read(accountNoticeProvider.notifier)
-        .show(AccountNotice.deactivated),
+    onDeactivated: () => show(AccountNotice.deactivated),
+    onAccountGone: () => show(AccountNotice.gone),
+    onSessionEnded: () => show(AccountNotice.sessionEnded),
   );
 });
 

@@ -137,7 +137,10 @@ class SupabaseCloudSyncService implements CloudSyncService {
       );
     } on AccountMissingException catch (e) {
       AppLogger.info('Cloud sync stopped: the account was not found.');
-      return CloudSyncResult.failure(error: e.message);
+      return CloudSyncResult.failure(
+        error: e.message,
+        accountUnavailable: true,
+      );
     } catch (e, st) {
       final failure = mapBackendError(e, st);
       if (failure.errorCode == BackendErrorCode.offline) {
@@ -145,7 +148,11 @@ class SupabaseCloudSyncService implements CloudSyncService {
         return CloudSyncResult.offline();
       }
       AppLogger.error('Cloud sync error: $e', error: e, stackTrace: st);
-      return CloudSyncResult.failure(error: _describe(failure));
+      return CloudSyncResult.failure(
+        error: _describe(failure),
+        accountUnavailable:
+            failure.errorCode == BackendErrorCode.accountDeactivated,
+      );
     } finally {
       _isSyncing = false;
     }

@@ -8,10 +8,19 @@ import 'dart:convert';
 import 'dart:io';
 
 class StackConfig {
-  const StackConfig({required this.url, required this.anonKey});
+  const StackConfig({
+    required this.url,
+    required this.anonKey,
+    this.serviceRoleKey,
+  });
 
   final String url;
   final String anonKey;
+
+  /// Only for what no app account may do (deleting a user). From
+  /// `SUPABASE_TEST_SERVICE_ROLE_KEY` or `supabase status`, and `null` for any
+  /// server that is not on this machine: no test may hold it against one.
+  final String? serviceRoleKey;
 }
 
 /// Resolves the stack, or returns `null` (with a printed reason) when it is
@@ -19,6 +28,7 @@ class StackConfig {
 Future<StackConfig?> resolveStack() async {
   var url = Platform.environment['SUPABASE_TEST_URL'];
   var key = Platform.environment['SUPABASE_TEST_ANON_KEY'];
+  var serviceKey = Platform.environment['SUPABASE_TEST_SERVICE_ROLE_KEY'];
 
   if (url == null || url.isEmpty || key == null || key.isEmpty) {
     try {
@@ -29,6 +39,8 @@ Future<StackConfig?> resolveStack() async {
         final json = jsonDecode(text.substring(start)) as Map<String, dynamic>;
         url = json['API_URL'] as String?;
         key = (json['ANON_KEY'] ?? json['PUBLISHABLE_KEY']) as String?;
+        serviceKey ??=
+            (json['SERVICE_ROLE_KEY'] ?? json['SECRET_KEY']) as String?;
       }
     } catch (_) {
       // Fall through to the skip message below.
@@ -58,5 +70,10 @@ Future<StackConfig?> resolveStack() async {
   } finally {
     client.close(force: true);
   }
-  return StackConfig(url: url, anonKey: key);
+  final local = const ['localhost', '127.0.0.1'].contains(Uri.parse(url).host);
+  return StackConfig(
+    url: url,
+    anonKey: key,
+    serviceRoleKey: local ? serviceKey : null,
+  );
 }

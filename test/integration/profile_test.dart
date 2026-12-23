@@ -9,6 +9,7 @@ library;
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/stack.dart';
 import 'support/test_user.dart';
@@ -49,6 +50,47 @@ void main() {
 
   Matcher failsWith(BackendErrorCode code) =>
       throwsA(isA<Failure>().having((f) => f.errorCode, 'errorCode', code));
+
+  group('a gone account', () {
+    itest('a deleted user with a valid token gives exactly user_not_found, and '
+        'the app signs it out', () async {
+      final serviceKey = stack!.serviceRoleKey;
+      if (serviceKey == null) {
+        markTestSkipped('Needs a local stack and its service role key.');
+        return;
+      }
+      final admin = SupabaseClient(
+        stack!.url,
+        serviceKey,
+        authOptions: const AuthClientOptions(
+          authFlowType: AuthFlowType.implicit,
+        ),
+      );
+      addTearDown(admin.dispose);
+      final gone = await TestUser.signUp(stack!, 'profgone');
+      created.add(gone);
+      final id = gone.id;
+      final token = gone.client.auth.currentSession!.accessToken;
+
+      // Deleting the user keeps a deactivated profile; remove that too.
+      await admin.auth.admin.deleteUser(id);
+      await admin.from('profiles').delete().eq('id', id);
+
+      expect(await admin.from('profiles').select('id').eq('id', id), isEmpty);
+      await expectLater(
+        gone.client.auth.getUser(token),
+        throwsA(
+          isA<AuthApiException>().having(
+            (e) => e.code,
+            'code',
+            'user_not_found',
+          ),
+        ),
+      );
+      expect(await gone.auth.enforceActiveAccount(), isFalse);
+      expect(gone.client.auth.currentUser, isNull);
+    });
+  });
 
   group('profile', () {
     itest(

@@ -556,6 +556,8 @@
   "welcomeContinueOffline": "Continuar sin conexión",
   "welcomeOfflineNote": "Todo funciona en este dispositivo. Puedes iniciar sesión después desde Ajustes.",
   "accountDeactivatedNotice": "Esta cuenta fue desactivada y se cerró la sesión. Su historial se conserva.",
+  "accountGoneNotice": "Esta cuenta ya no existe, por eso se cerró la sesión. Sus canciones siguen guardadas en este dispositivo, pero no se pueden abrir.",
+  "sessionEndedNotice": "Tu sesión terminó. Vuelve a iniciar sesión.",
   "signInPageTitle": "Iniciar sesión",
   "createAccountPageTitle": "Crear cuenta",
   "authInvalidEmail": "Introduce un correo electrónico válido.",

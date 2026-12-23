@@ -1841,6 +1841,14 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta cuenta fue desactivada y se cerró la sesión. Su historial se conserva.';
 
   @override
+  String get accountGoneNotice =>
+      'Esta cuenta ya no existe, por eso se cerró la sesión. Sus canciones siguen guardadas en este dispositivo, pero no se pueden abrir.';
+
+  @override
+  String get sessionEndedNotice =>
+      'Tu sesión terminó. Vuelve a iniciar sesión.';
+
+  @override
   String get signInPageTitle => 'Iniciar sesión';
 
   @override

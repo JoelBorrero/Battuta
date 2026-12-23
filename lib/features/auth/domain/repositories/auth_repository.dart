@@ -66,4 +66,10 @@ abstract class AuthRepository {
 
   /// Signs the active user out and clears session tokens.
   Future<void> signOut();
+
+  /// Signs the account out when it is deactivated or no longer exists, and
+  /// returns `false` in that case. When that can't be told within 10 seconds,
+  /// the session is kept. With [waitAgain] false, a check that already got no
+  /// answer is not waited for a second time.
+  Future<bool> enforceActiveAccount({bool waitAgain = true});
 }

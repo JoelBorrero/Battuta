@@ -136,6 +136,13 @@ class FakeAuthRepository implements AuthRepository {
     calls.add('reset:$email');
   }
 
+  /// What the account check answers; by default the account is fine.
+  Future<bool> Function()? onEnforce;
+
+  @override
+  Future<bool> enforceActiveAccount({bool waitAgain = true}) async =>
+      await onEnforce?.call() ?? true;
+
   @override
   Future<void> signOut() async {
     calls.add('signOut');

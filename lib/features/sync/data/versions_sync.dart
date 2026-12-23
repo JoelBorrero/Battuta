@@ -269,7 +269,8 @@ class VersionsSync {
     if (refused) await _adoptRemoteSharing(row);
   }
 
-  /// Replaces the local label, visibility and shares with the backend's.
+  /// Replaces the local label, visibility and shares with the backend's, unless
+  /// they changed again while the push was running.
   Future<void> _adoptRemoteSharing(SongEntry row) async {
     final remote = await ctx.client
         .from('song_versions')
@@ -281,7 +282,9 @@ class VersionsSync {
     // backend shows none of them.
     await ctx.ensureAccount();
     ctx.ensureCurrent();
-    await (_db.update(_db.songs)..where((t) => t.id.equals(row.id))).write(
+    await (_db.update(
+      _db.songs,
+    )..where((t) => _sharingUnchanged(t, row))).write(
       SongsCompanion(
         label: Value(remote['label'] as String? ?? row.label),
         visibility: Value(remote['visibility'] as String? ?? row.visibility),
@@ -299,15 +302,16 @@ class VersionsSync {
   /// Clears the sharing flag unless label, visibility or shares changed again
   /// while the push was running.
   Future<void> _clearSharingDirty(SongEntry row) async {
-    await (_db.update(_db.songs)..where(
-          (t) =>
-              t.id.equals(row.id) &
-              t.label.equals(row.label) &
-              t.visibility.equals(row.visibility) &
-              t.sharedOrganizationIdsJson.equals(row.sharedOrganizationIdsJson),
-        ))
+    await (_db.update(_db.songs)..where((t) => _sharingUnchanged(t, row)))
         .write(const SongsCompanion(sharingDirty: Value(false)));
   }
+
+  /// The local row of [row], while its sharing is still the one that was sent.
+  Expression<bool> _sharingUnchanged($SongsTable t, SongEntry row) =>
+      t.id.equals(row.id) &
+      t.label.equals(row.label) &
+      t.visibility.equals(row.visibility) &
+      t.sharedOrganizationIdsJson.equals(row.sharedOrganizationIdsJson);
 
   /// The song a version that does not exist on the backend yet goes under:
   /// the one it was linked to when that still exists, otherwise the song with
@@ -562,6 +566,7 @@ class VersionsSync {
     for (final row in rows) {
       byWork.putIfAbsent(row.songWorkId!, () => []).add(row);
     }
+    var accountChecked = false;
     for (final chunk in SyncPolicy.chunk(
       byWork.keys.toList(),
       SyncContext.idChunkSize,
@@ -579,6 +584,12 @@ class VersionsSync {
               row.artist == artist &&
               row.songCreatorId == creator) {
             continue;
+          }
+          // A deactivated account may have had a rename refused: the server's
+          // old title must not be written over it.
+          if (!accountChecked) {
+            await ctx.ensureAccount();
+            accountChecked = true;
           }
           ctx.ensureCurrent();
           await (_db.update(
