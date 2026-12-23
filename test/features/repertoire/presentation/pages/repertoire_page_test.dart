@@ -1,14 +1,39 @@
 import 'package:battuta/app/design_system/design_system.dart';
+import 'package:battuta/core/database/database_providers.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/presentation/pages/repertoire_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/score/domain/entities/score.dart';
+import 'package:battuta/features/score/domain/repositories/score_repository.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
+
+/// Every song has notes, or none has.
+class _Notes extends Fake implements ScoreRepository {
+  _Notes(this.hasNotes);
+
+  final bool hasNotes;
+
+  @override
+  Future<Either<Failure, SongNotes>> getNotes(String songId) async => Right(
+    SongNotes(
+      stored: hasNotes
+          ? const StoredNotes(
+              score: Score(id: 'n', title: 'Notes'),
+              revision: (editedAtMs: 1, sectionsJson: '[]'),
+            )
+          : null,
+    ),
+  );
+}
 
 void main() {
   late InMemorySongRepository repository;
@@ -191,13 +216,20 @@ void main() {
     );
   }
 
-  Future<void> openMoreMenu(WidgetTester tester, String locale) async {
+  Future<void> openMoreMenu(
+    WidgetTester tester,
+    String locale, {
+    List<Override> overrides = const [],
+  }) async {
     tester.view.physicalSize = const Size(320, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [songRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          songRepositoryProvider.overrideWithValue(repository),
+          ...overrides,
+        ],
         child: MaterialApp(
           locale: Locale(locale),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -241,6 +273,27 @@ void main() {
 
         expect(find.text(message), findsOneWidget);
         expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final (hasNotes, message) in [
+      (false, 'Exported 1 song to clipboard (JSON)'),
+      (true, 'Exported 1 song to clipboard (JSON). Notes are not included'),
+    ]) {
+      testWidgets('the JSON backup of songs ${hasNotes ? 'with' : 'without'} '
+          'notes says what it leaves out', (tester) async {
+        mockClipboard(tester);
+        await openMoreMenu(
+          tester,
+          'en',
+          overrides: [
+            scoreRepositoryProvider.overrideWithValue(_Notes(hasNotes)),
+          ],
+        );
+        await tester.tap(find.text('Export Repertoire (JSON Backup)'));
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsOneWidget);
       });
     }
   });

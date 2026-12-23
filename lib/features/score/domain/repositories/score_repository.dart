@@ -5,6 +5,7 @@
 library;
 
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:fpdart/fpdart.dart';
 
@@ -18,6 +19,15 @@ class StoredNotes {
 
   final Score score;
   final NotesRevision revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is StoredNotes &&
+      other.revision == revision &&
+      other.score == score;
+
+  @override
+  int get hashCode => Object.hash(revision, score.id);
 }
 
 /// What tells the cloud copy that was shown from a newer one.
@@ -35,11 +45,26 @@ class CloudNotes {
   final Score score;
   final DateTime editedAt;
   final CloudNotesRevision revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CloudNotes &&
+      other.revision == revision &&
+      other.editedAt == editedAt &&
+      other.score == score;
+
+  @override
+  int get hashCode => Object.hash(revision, editedAt);
 }
 
 /// What the app knows about the notes of a song.
 class SongNotes {
-  const SongNotes({this.stored, this.cloud, this.mayBeMissing = false});
+  const SongNotes({
+    this.stored,
+    this.cloud,
+    this.mayBeMissing = false,
+    this.mismatch = false,
+  });
 
   /// This device's notes, `null` when it has none.
   final StoredNotes? stored;
@@ -50,6 +75,20 @@ class SongNotes {
   /// The song is synced, has no notes here, and the sync has not looked for
   /// them yet: another device may have written some.
   final bool mayBeMissing;
+
+  /// The [stored] notes don't fit the song they were read with.
+  final bool mismatch;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SongNotes &&
+      other.stored == stored &&
+      other.cloud == cloud &&
+      other.mayBeMissing == mayBeMissing &&
+      other.mismatch == mismatch;
+
+  @override
+  int get hashCode => Object.hash(stored, cloud, mayBeMissing, mismatch);
 }
 
 /// Abstract contract for score CRUD and song-linked storage.
@@ -95,6 +134,20 @@ abstract class ScoreRepository {
     required NotesRevision? expected,
     required Map<String, Object?> currentBasis,
     required Map<String, Object?> writtenFor,
+  });
+
+  /// Saves the song [songId] with [saveSong] and, in the same transaction, its
+  /// notes moved to the chords it then has: both are written, or neither.
+  ///
+  /// Like [saveNotes], nothing is written unless the stored revision is still
+  /// [expected] (`notes_changed`) and the chord basis of the stored song is
+  /// still [currentBasis] (`chords_changed`).
+  Future<Either<Failure, Song>> saveSongWithNotes(
+    String songId, {
+    required Score notes,
+    required NotesRevision expected,
+    required Map<String, Object?> currentBasis,
+    required Future<Either<Failure, Song>> Function() saveSong,
   });
 
   /// Persists a [score], optionally linking it to [songId].

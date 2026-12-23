@@ -18,9 +18,11 @@ import 'package:battuta/features/sharing/presentation/providers/sharing_provider
 import 'package:battuta/features/sync/data/sync_mappers.dart';
 import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
+import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -106,7 +108,13 @@ Future<void> replaceAndBeAskedAgain(WidgetTester tester) async {
 }
 
 class OpenSongHarness {
-  final db = AppDatabase(NativeDatabase.memory());
+  final db = AppDatabase(
+    // A page watching the notes must not leave a stream closing behind it.
+    DatabaseConnection(
+      NativeDatabase.memory(),
+      closeStreamsSynchronously: true,
+    ),
+  );
   final session = FakeAccountSession('u-me');
   final sharing = FakeSongSharingRepository();
   late final songs = DriftSongRepository(db, session: session);
@@ -173,6 +181,7 @@ class OpenSongHarness {
     double textScale = 1,
     Locale locale = const Locale('en'),
     ThemeData? theme,
+    List<Override> overrides = const [],
   }) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1.0;
@@ -212,6 +221,7 @@ class OpenSongHarness {
           songRepositoryProvider.overrideWithValue(songs),
           songSharingRepositoryProvider.overrideWithValue(sharing),
           cloudSyncServiceProvider.overrideWithValue(FakeCloudSyncService()),
+          ...overrides,
         ],
         child: MaterialApp.router(
           theme: theme,

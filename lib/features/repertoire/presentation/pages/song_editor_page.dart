@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -17,6 +18,7 @@ import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/notes_warnings.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_changed_dialog.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_editor_section_card.dart';
 import 'package:battuta/features/sharing/domain/entities/song_suggestion.dart';
@@ -372,33 +374,70 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
   }
 
   /// Saves [song] over the one the form was filled with, asking first when that
-  /// would replace something newer. After Cancel it returns that refusal.
+  /// would replace something newer or set the saved notes aside: one question
+  /// for both. After Cancel it returns [BackendErrorCode.songChanged].
   Future<Failure?> _updateAsking(Song song) async {
     final opened = _openedSong;
     final notifier = ref.read(repertoireProvider.notifier);
     final repository = ref.read(songRepositoryProvider);
-    var failure = await notifier.updateSong(song, opened: opened);
+    final scores = ref.read(scoreRepositoryProvider);
+    final account = ref.read(currentAccountIdProvider);
+    final cancelled = BackendErrorCode.songChanged.failure();
     var base = opened;
-    while (failure?.errorCode == BackendErrorCode.songChanged &&
-        opened != null &&
-        mounted) {
+    // Whether the user agreed that the saved notes are set aside.
+    var warned = false;
+    while (true) {
       final read = await repository.getSongById(song.id);
+      if (!mounted) return cancelled;
       final error = read.getLeft().toNullable();
       if (error != null &&
           error.errorCode != BackendErrorCode.versionNotFound) {
         return error;
       }
       final stored = read.toNullable();
-      if (stored != null) {
-        if (!mounted || !await askReplaceSong(context)) return failure;
-        base = stored;
+      final next = stored == null || opened == null
+          ? song
+          : keepStoredNames(song, opened: opened, stored: stored);
+      // Somebody else's version is refused by the save, without questions.
+      if (stored != null && stored.isEditableBy(account)) {
+        final newer =
+            base != null &&
+            replacesNewerContent(
+              next,
+              opened: base,
+              stored: stored,
+              account: account,
+            );
+        final notes = await readNotesEffect(
+          scores,
+          before: stored,
+          after: next,
+        );
+        if (!mounted) return cancelled;
+        final unwarned = notes.effect != NotesEffect.kept && !warned;
+        if (newer || unwarned) {
+          final choice = newer
+              ? await askReplaceSongOverNotes(context, notes: notes.effect)
+              : await askSetNotesAside(context, notes.effect);
+          if (!mounted) return cancelled;
+          if (choice != SaveChoice.save) {
+            // The list shows what is stored now; the form stays as typed.
+            if (newer) ref.invalidate(repertoireProvider);
+            return cancelled;
+          }
+          if (newer) base = stored;
+          warned = warned || notes.effect != NotesEffect.kept;
+          // Read again: it may have changed while the question was open.
+          continue;
+        }
       }
-      failure = await notifier.updateSong(
-        keepStoredNames(song, opened: opened, stored: base!),
-        opened: base,
-      );
+      final failure = await notifier.updateSong(next, opened: base);
+      if (failure?.errorCode != BackendErrorCode.songChanged ||
+          base == null ||
+          !mounted) {
+        return failure;
+      }
     }
-    return failure;
   }
 
   Future<void> _saveSong() async {

@@ -65,3 +65,16 @@ final scoreRepositoryProvider = Provider<ScoreRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   return DriftScoreRepository(db, session: ref.watch(accountSessionProvider));
 });
+
+/// The notes of one song. It only tells its watchers about a change.
+final songNotesProvider = StreamProvider.autoDispose.family<SongNotes, String>(
+  (ref, songId) => ref.watch(scoreRepositoryProvider).watchNotes(songId),
+  // Notes that can't be read say so at once: a retry would only keep a spinner.
+  // The stream stays open, so a later write is read again.
+  retry: (_, _) => null,
+);
+
+/// How many songs have two copies of their notes.
+final notesConflictCountProvider = StreamProvider.autoDispose<int>(
+  (ref) => ref.watch(scoreRepositoryProvider).watchConflictCount(),
+);

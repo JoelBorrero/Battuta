@@ -6701,6 +6701,174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{Nothing was imported: the song belongs to someone else.} other{Nothing was imported: the {count} songs belong to someone else.}}'**
   String importNothingOthers(int count);
+
+  /// Question before a chord change sets the saved notes aside
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes will no longer match'**
+  String get notesSetAsideTitle;
+
+  /// What a chord change does to saved notes
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes are not deleted, but they won\'\'t be used until the chords match them again. The staff, PDF and MIDI will use the chords.'**
+  String get notesSetAsideBody;
+
+  /// The saved notes could not be checked before a chord change
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes couldn\'\'t be read. If this song has notes, they may stop matching the chords.'**
+  String get notesUnreadBody;
+
+  /// Button: save the song and set the notes aside
+  ///
+  /// In en, this message translates to:
+  /// **'Save the chords'**
+  String get notesSaveChords;
+
+  /// Button: transpose the saved notes with the chords
+  ///
+  /// In en, this message translates to:
+  /// **'Move the notes too'**
+  String get notesMoveToo;
+
+  /// Question before an export that leaves the saved notes out
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes don\'\'t match the chords'**
+  String get notesExportTitle;
+
+  /// What an export from the chords does
+  ///
+  /// In en, this message translates to:
+  /// **'The file will have the notes from the chords, not the saved ones. The saved notes stay as they are.'**
+  String get notesExportBody;
+
+  /// Button: export without the saved notes
+  ///
+  /// In en, this message translates to:
+  /// **'Export from the chords'**
+  String get notesExportFromChords;
+
+  /// Banner: saved notes do not fit
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes no longer match the chords. They are kept; the Musical Staff view can show them.'**
+  String get notesMismatchBanner;
+
+  /// Staff choice: notes made from the chords
+  ///
+  /// In en, this message translates to:
+  /// **'From the chords'**
+  String get notesFromChords;
+
+  /// Staff choice: the notes that were saved
+  ///
+  /// In en, this message translates to:
+  /// **'Saved notes'**
+  String get notesSaved;
+
+  /// Staff notice: the sync has not looked for notes yet
+  ///
+  /// In en, this message translates to:
+  /// **'Notes from another device may not be downloaded yet'**
+  String get notesMayBeMissing;
+
+  /// Staff notice: reading the notes failed
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes couldn\'\'t be read. This shows the chords.'**
+  String get notesUnreadStaff;
+
+  /// Banner: two copies of the notes
+  ///
+  /// In en, this message translates to:
+  /// **'There is another copy of these notes in the cloud ({date}).'**
+  String notesConflictBanner(String date);
+
+  /// Button: keep this device's copy of the notes
+  ///
+  /// In en, this message translates to:
+  /// **'Keep this device\'\'s copy and delete the cloud copy on all devices'**
+  String get notesKeepDevice;
+
+  /// Button: take the cloud's copy of the notes
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the cloud copy and delete this device\'\'s copy on all devices'**
+  String get notesUseCloud;
+
+  /// Button: leave both copies for now
+  ///
+  /// In en, this message translates to:
+  /// **'Decide later'**
+  String get notesDecideLater;
+
+  /// The copy the user chose changed meanwhile
+  ///
+  /// In en, this message translates to:
+  /// **'The notes changed. Choose again.'**
+  String get notesChangedAgain;
+
+  /// Added to a copied message when a song has saved notes
+  ///
+  /// In en, this message translates to:
+  /// **'Notes are not included'**
+  String get notesNotIncluded;
+
+  /// Import question: replacing this song sets its notes aside
+  ///
+  /// In en, this message translates to:
+  /// **'Its notes will be set aside'**
+  String get notesImportSetAside;
+
+  /// Import question: the notes of this song could not be checked
+  ///
+  /// In en, this message translates to:
+  /// **'Its notes couldn\'\'t be read; they may be set aside'**
+  String get notesImportUnread;
+
+  /// Sync status: songs with notes to decide
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 song has two copies of its notes} other{{count} songs have two copies of their notes}}'**
+  String notesConflictCount(int count);
+
+  /// Title when the notes could not be checked before a chord change
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes couldn\'\'t be read'**
+  String get notesUnreadTitle;
+
+  /// What that may mean
+  ///
+  /// In en, this message translates to:
+  /// **'If this song has notes, they may stop matching the chords.'**
+  String get notesUnreadHint;
+
+  /// Question title: a transposition would leave the saved notes where they are
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes can move too'**
+  String get notesStayTitle;
+
+  /// What happens to the saved notes if they are not moved with the key
+  ///
+  /// In en, this message translates to:
+  /// **'If you don\'\'t move them, the saved notes stay at the old pitch, and they are still shown.'**
+  String get notesStayBody;
+
+  /// Banner: the two copies of the notes, with the date and time of each
+  ///
+  /// In en, this message translates to:
+  /// **'There are two copies of these notes. This device: {device}. Cloud: {cloud}.'**
+  String notesConflictBoth(String device, String cloud);
+
+  /// Takes the cloud copy when this device has no notes
+  ///
+  /// In en, this message translates to:
+  /// **'Use the cloud copy'**
+  String get notesUseCloudOnly;
 }
 
 class _AppLocalizationsDelegate

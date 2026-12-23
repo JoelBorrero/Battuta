@@ -7,6 +7,7 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/locale_provider.dart';
 import 'package:battuta/app/theme/theme_provider.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/features/live_session/domain/scroll_pace.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/organizations/presentation/widgets/inbox_button.dart';
@@ -524,6 +525,7 @@ class _SyncStatusCard extends ConsumerWidget {
       _ => l10n?.syncSavedOnDevice ?? 'Everything is also saved on this device',
     };
 
+    final conflicts = ref.watch(notesConflictCountProvider).value ?? 0;
     final Widget action = syncState.isSyncing
         ? const SizedBox(
             width: 24,
@@ -548,6 +550,12 @@ class _SyncStatusCard extends ConsumerWidget {
         ),
         const SizedBox(height: 2),
         Text(note, style: TextStyle(fontSize: 13, color: brand.inkMuted)),
+        if (conflicts > 0)
+          Text(
+            (l10n ?? lookupAppLocalizations(const Locale('en')))
+                .notesConflictCount(conflicts),
+            style: TextStyle(fontSize: 13, color: brand.accentInk),
+          ),
       ],
     );
 

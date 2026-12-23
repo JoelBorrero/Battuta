@@ -8,12 +8,13 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/audio/presentation/widgets/practice_player_bar.dart';
 import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
-import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
@@ -22,11 +23,16 @@ import 'package:battuta/features/repertoire/presentation/providers/repertoire_pr
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/add_to_setlist_sheet.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/chord_lyrics_view.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/notes_warnings.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_changed_dialog.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/transpose_stepper_card.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/version_owner_text.dart';
 import 'package:battuta/features/score/data/services/midi_file_exporter.dart';
 import 'package:battuta/features/score/data/services/pdf_lead_sheet_generator.dart';
+import 'package:battuta/features/score/domain/entities/pitch.dart';
+import 'package:battuta/features/score/domain/entities/score.dart';
+import 'package:battuta/features/score/domain/services/lead_sheet_pdf_service.dart';
+import 'package:battuta/features/score/domain/services/midi_exporter_service.dart';
 import 'package:battuta/features/score/presentation/services/tone_synthesizer.dart';
 import 'package:battuta/features/score/presentation/widgets/staff_canvas.dart';
 import 'package:battuta/features/settings/domain/stage_preferences.dart';
@@ -96,6 +102,10 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
     var opened = song;
 
     _isSavingTransposition = true;
+    final scores = ref.read(scoreRepositoryProvider);
+    final account = ref.read(currentAccountIdProvider);
+    // Whether the user agreed that the saved notes are set aside.
+    var warned = false;
     try {
       while (true) {
         final read = await repository.getSongById(song.id);
@@ -110,14 +120,112 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
         // The chart is still the one on screen: only its key moves, on the
         // stored song, and whatever else is newer stays.
         final sameAsShown = stored != null && _sameChart(stored, song);
-        final failure = sameAsShown
-            ? await notifier.updateSong(transposed(stored), opened: stored)
-            : await notifier.updateSong(
-                stored == null
-                    ? mine
-                    : keepStoredNames(mine, opened: song, stored: stored),
-                opened: opened,
+        final next = sameAsShown
+            ? transposed(stored)
+            : stored == null
+            ? mine
+            : keepStoredNames(mine, opened: song, stored: stored);
+        final base = sameAsShown ? stored : opened;
+
+        // Somebody else's version is refused by the save, without questions.
+        if (stored != null && stored.isEditableBy(account)) {
+          final newer =
+              !sameAsShown &&
+              replacesNewerContent(
+                next,
+                opened: base,
+                stored: stored,
+                account: account,
               );
+          var notes = await readNotesEffect(
+            scores,
+            before: stored,
+            after: next,
+          );
+          // Chords a transposition leaves as they were (none, or "N.C."): the
+          // notes go on fitting while the key moves away from them.
+          final moved = transposed(stored);
+          if (sameChordBasis(chordBasisOf(stored), chordBasisOf(moved)) &&
+              sameChordBasis(chordBasisOf(stored), chordBasisOf(next)) &&
+              _sameKey(next.key, moved.key)) {
+            final kept = (await scores.getNotes(stored.id))
+                .toNullable()
+                ?.stored;
+            if (kept != null && fittedScore(stored, kept.score) != null) {
+              notes = (effect: NotesEffect.stays, stored: kept);
+            }
+          }
+          if (!mounted) return;
+          final unwarned = notes.effect != NotesEffect.kept && !warned;
+          if (newer || unwarned) {
+            final kept = notes.stored;
+            // Only notes that move to exactly these chords can move.
+            final canMove =
+                kept != null &&
+                (notes.effect == NotesEffect.stays ||
+                    notes.effect == NotesEffect.setAside &&
+                        sameChordBasis(
+                          chordBasisOf(moved),
+                          chordBasisOf(next),
+                        ));
+            final choice = newer
+                ? await askReplaceSongOverNotes(
+                    context,
+                    notes: notes.effect,
+                    canMove: canMove,
+                  )
+                : await askSetNotesAside(
+                    context,
+                    notes.effect,
+                    canMove: canMove,
+                  );
+            if (!mounted) return;
+            if (choice == SaveChoice.cancel) {
+              // Show what is stored now.
+              if (newer) ref.invalidate(repertoireProvider);
+              return;
+            }
+            if (newer) opened = stored;
+            if (choice == SaveChoice.save) {
+              // Read again: it may have changed while the question was open.
+              warned = warned || notes.effect != NotesEffect.kept;
+              continue;
+            }
+            // Both writes check what was read: anything newer asks again.
+            final written = await scores.saveSongWithNotes(
+              song.id,
+              notes: transposeNotes(
+                kept!.score,
+                semitones,
+                preferSharps: preferSharps ?? spellsSharps(transposed(stored)),
+              ),
+              expected: kept.revision,
+              currentBasis: chordBasisOf(stored),
+              saveSong: () => repository.saveSongIfUnchanged(
+                next,
+                opened: newer ? stored : base,
+              ),
+            );
+            if (!mounted) return;
+            final failure = written.getLeft().toNullable();
+            if (failure == null) {
+              ref.invalidate(repertoireProvider);
+              setState(() => _transpositionSemitones = 0);
+              return;
+            }
+            if (!const [
+              BackendErrorCode.songChanged,
+              BackendErrorCode.notesChanged,
+              BackendErrorCode.chordsChanged,
+            ].contains(failure.errorCode)) {
+              _showFailure(failure);
+              return;
+            }
+            continue;
+          }
+        }
+
+        final failure = await notifier.updateSong(next, opened: base);
         if (!mounted) return;
         if (failure == null) {
           setState(() => _transpositionSemitones = 0);
@@ -126,10 +234,6 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
         if (failure.errorCode != BackendErrorCode.songChanged) {
           _showFailure(failure);
           return;
-        }
-        if (!sameAsShown && stored != null) {
-          if (!await askReplaceSong(context) || !mounted) return;
-          opened = stored;
         }
       }
     } finally {
@@ -146,6 +250,14 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
     return a.key == b.key &&
         a.timeSignature == b.timeSignature &&
         const ListEquality<SongSection>().equals(chart(a), chart(b));
+  }
+
+  /// Whether two keys are the same, however each is spelled.
+  static bool _sameKey(String a, String b) {
+    // An octave up: the same key, always spelled the same way.
+    String spelled(String key) =>
+        SongTransposer.transposeChordString(key, 12);
+    return spelled(a) == spelled(b);
   }
 
   /// Saves the aligned [lyrics] of the section at [position] in [opened], the
@@ -229,62 +341,75 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
               'Song lead sheet copied to clipboard (ChordPro)',
         );
       case 'json':
+        final message = await withNotesNotice(
+          l10n,
+          ref.read(scoreRepositoryProvider),
+          [song],
+          l10n?.songCopiedJson ?? 'Song JSON copied to clipboard',
+        );
+        if (!mounted) return;
         await _copyToClipboard(
           // The stored song: the preview's key and chords under the same id
           // would replace the song with them when imported.
           SongImportExportService.exportSongToJson(song),
-          l10n?.songCopiedJson ?? 'Song JSON copied to clipboard',
+          message,
         );
       case 'pdf':
-        await _exportPdf(activeSong);
+        await _export(
+          song,
+          activeSong,
+          (score) => ref.read(leadSheetPdfProvider).shareLeadSheet(score),
+          (error) =>
+              l10n?.failedToExportPdf(error) ?? 'Failed to export PDF: $error',
+        );
       case 'midi':
-        await _exportMidi(activeSong);
+        await _export(
+          song,
+          activeSong,
+          (score) => ref.read(midiExporterProvider).shareMidiFile(score),
+          (error) =>
+              l10n?.failedToExportMidi(error) ??
+              'Failed to export MIDI: $error',
+        );
       case 'delete':
         await _deleteSong(song);
     }
   }
 
-  Future<void> _exportPdf(Song song) async {
-    final l10n = AppLocalizations.of(context);
+  /// Hands [share] the score of [shown], the preview of [song], with the notes
+  /// stored now. Makes no file when they can't be read.
+  Future<void> _export(
+    Song song,
+    Song shown,
+    Future<void> Function(Score score) share,
+    String Function(String error) failed,
+  ) async {
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
+    final semitones = _transpositionSemitones;
+    final preferFlats = ref.read(stagePreferencesProvider).preferFlats;
+    void showError(String error) =>
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(failed(error))));
     setState(() => _isExporting = true);
     try {
-      final score = song.toScore();
-      const generator = PdfLeadSheetGenerator();
-      await generator.shareLeadSheet(score);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n?.failedToExportPdf(e.toString()) ??
-                  'Failed to export PDF: $e',
-            ),
-          ),
-        );
+      final read = await ref.read(scoreRepositoryProvider).getNotes(song.id);
+      if (!mounted) return;
+      final error = read.getLeft().toNullable();
+      if (error != null) {
+        showError(backendErrorMessage(l10n, error));
+        return;
       }
-    } finally {
-      if (mounted) setState(() => _isExporting = false);
-    }
-  }
-
-  Future<void> _exportMidi(Song song) async {
-    final l10n = AppLocalizations.of(context);
-    setState(() => _isExporting = true);
-    try {
-      final score = song.toScore();
-      const exporter = MidiFileExporter();
-      await exporter.shareMidiFile(score);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n?.failedToExportMidi(e.toString()) ??
-                  'Failed to export MIDI: $e',
-            ),
-          ),
-        );
+      final stored = read.toNullable()?.stored?.score;
+      if (stored != null && fittedScore(song, stored) == null) {
+        if (!await askExportFromChords(context) || !mounted) return;
       }
+      await share(
+        scoreForSong(song, shown, stored, semitones, preferFlats: preferFlats),
+      );
+    } catch (e) {
+      if (mounted) showError(e.toString());
     } finally {
       if (mounted) setState(() => _isExporting = false);
     }
@@ -562,6 +687,11 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
             ),
             children: [
               if (!canEdit) _ReadOnlyVersionBanner(songId: song.id),
+              NotesBanner(
+                key: ValueKey('notes_banner_${song.id}'),
+                song: song,
+                canEdit: canEdit,
+              ),
 
               // ── Title and subtitle ──
               Text(
@@ -730,13 +860,12 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
                         ],
                       ),
                       const SizedBox(height: BattutaSpace.md),
-                      SizedBox(
-                        height: 380,
-                        child: StaffCanvas(
-                          score: activeSong.toScore(),
-                          onNoteTapped: (note) =>
-                              _toneSynthesizer.playPitch(note.pitch),
-                        ),
+                      _NotesStaff(
+                        song: song,
+                        shown: activeSong,
+                        semitones: _transpositionSemitones,
+                        preferFlats: prefs.preferFlats,
+                        onNoteTapped: _toneSynthesizer.playPitch,
                       ),
                     ],
                   ),
@@ -759,6 +888,111 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// The PDF and MIDI writers of the song menu.
+final leadSheetPdfProvider = Provider<LeadSheetPdfService>(
+  (ref) => const PdfLeadSheetGenerator(),
+);
+final midiExporterProvider = Provider<MidiExporterService>(
+  (ref) => const MidiFileExporter(),
+);
+
+/// The staff of [shown], the preview of [song], with the stored notes when they
+/// fit. Notes that don't can be looked at instead of the chords' own.
+class _NotesStaff extends ConsumerStatefulWidget {
+  const _NotesStaff({
+    required this.song,
+    required this.shown,
+    required this.semitones,
+    required this.preferFlats,
+    required this.onNoteTapped,
+  });
+
+  final Song song;
+  final Song shown;
+  final int semitones;
+  final bool preferFlats;
+  final void Function(Pitch pitch) onNoteTapped;
+
+  @override
+  ConsumerState<_NotesStaff> createState() => _NotesStaffState();
+}
+
+class _NotesStaffState extends ConsumerState<_NotesStaff> {
+  bool _showSaved = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
+    final brand = BattutaBrand.of(context);
+    final read = ref.watch(songNotesProvider(widget.song.id));
+    // After a failed read, nothing read before is shown as the song's notes.
+    final notes = read.hasError ? null : read.value;
+    final stored = notes?.stored?.score;
+    final mismatch = stored != null && fittedScore(widget.song, stored) == null;
+
+    Widget notice(String text) => Padding(
+      padding: const EdgeInsets.only(bottom: BattutaSpace.sm),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: brand.inkMuted),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (read.hasError) notice(l10n.notesUnreadStaff),
+        if (notes?.mayBeMissing ?? false) notice(l10n.notesMayBeMissing),
+        if (mismatch) ...[
+          Wrap(
+            spacing: BattutaSpace.sm,
+            runSpacing: BattutaSpace.sm,
+            children: [
+              StageFilterPill(
+                label: l10n.notesFromChords,
+                selected: !_showSaved,
+                onTap: () => setState(() => _showSaved = false),
+              ),
+              StageFilterPill(
+                label: l10n.notesSaved,
+                selected: _showSaved,
+                onTap: () => setState(() => _showSaved = true),
+              ),
+            ],
+          ),
+          const SizedBox(height: BattutaSpace.sm),
+        ],
+        SizedBox(
+          height: 380,
+          // Never the chords' notes while the saved ones are still being read.
+          child: read.isLoading && notes == null
+              ? const Center(child: CircularProgressIndicator())
+              : StaffCanvas(
+                  score: mismatch && _showSaved
+                      ? savedScore(
+                          stored,
+                          widget.shown,
+                          widget.semitones,
+                          preferFlats: widget.preferFlats,
+                        )
+                      : scoreForSong(
+                          widget.song,
+                          widget.shown,
+                          stored,
+                          widget.semitones,
+                          preferFlats: widget.preferFlats,
+                        ),
+                  onNoteTapped: (note) => widget.onNoteTapped(note.pitch),
+                ),
+        ),
+      ],
     );
   }
 }

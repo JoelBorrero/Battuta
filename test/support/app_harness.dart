@@ -16,6 +16,7 @@ import 'package:battuta/features/sync/domain/models/cloud_sync_result.dart';
 import 'package:battuta/features/sync/domain/services/cloud_sync_service.dart';
 import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
+import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,7 +82,13 @@ class AppHarness {
        auth = auth ?? FakeAuthRepository(),
        entryStorage = entryStorage ?? MemoryStorage(),
        organizations = organizations ?? FakeOrganizationRepository(),
-       db = AppDatabase(NativeDatabase.memory());
+       db = AppDatabase(
+         // A page watching the notes must not leave a stream closing behind it.
+         DatabaseConnection(
+           NativeDatabase.memory(),
+           closeStreamsSynchronously: true,
+         ),
+       );
 
   final FakeAuthRepository auth;
   final MemoryStorage entryStorage;

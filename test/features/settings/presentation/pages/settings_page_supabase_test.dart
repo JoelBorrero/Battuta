@@ -6,6 +6,7 @@ import 'package:battuta/core/services/supabase_config_service.dart';
 import 'package:battuta/features/auth/presentation/pages/create_account_page.dart';
 import 'package:battuta/features/auth/presentation/pages/sign_in_page.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
+import 'package:battuta/features/score/domain/repositories/score_repository.dart';
 import 'package:battuta/features/settings/presentation/pages/settings_page.dart';
 import 'package:battuta/features/settings/presentation/providers/api_key_provider.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
@@ -33,6 +34,15 @@ class _FakeSupabaseConfigService extends SupabaseConfigService {
   _FakeSupabaseConfigService() : super(storage: _FakeApiKeyStorage());
 }
 
+class _Conflicts extends Fake implements ScoreRepository {
+  _Conflicts(this.count);
+
+  final int count;
+
+  @override
+  Stream<int> watchConflictCount() => Stream.value(count);
+}
+
 void main() {
   late AppDatabase db;
 
@@ -44,9 +54,11 @@ void main() {
     await db.close();
   });
 
-  Widget buildTestApp({String? locale}) {
+  Widget buildTestApp({String? locale, int conflicts = 0}) {
     return ProviderScope(
       overrides: [
+        if (conflicts > 0)
+          scoreRepositoryProvider.overrideWithValue(_Conflicts(conflicts)),
         apiKeyStorageProvider.overrideWithValue(_FakeApiKeyStorage()),
         supabaseConfigServiceProvider.overrideWithValue(
           _FakeSupabaseConfigService(),
@@ -60,6 +72,25 @@ void main() {
         home: const SettingsPage(),
       ),
     );
+  }
+
+  for (final (locale, text) in [
+    ('en', '2 songs have two copies of their notes'),
+    ('es', '2 canciones tienen dos copias de sus notas'),
+  ]) {
+    testWidgets('the sync card counts the notes to decide ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(buildTestApp(locale: locale, conflicts: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.text(text), findsOneWidget);
+    });
   }
 
   testWidgets(

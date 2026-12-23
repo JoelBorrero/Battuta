@@ -7,6 +7,7 @@ library;
 
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
 import 'package:battuta/features/settings/presentation/widgets/supabase_config_dialog.dart';
 import 'package:battuta/features/sync/domain/models/cloud_sync_result.dart';
@@ -62,6 +63,12 @@ class CloudSyncStatusIndicator extends ConsumerWidget {
       ),
     };
 
+    final conflicts = ref.watch(notesConflictCountProvider).value ?? 0;
+    final fullTooltip = conflicts == 0
+        ? tooltip
+        : '$tooltip\n'
+              '${(l10n ?? lookupAppLocalizations(const Locale('en'))).notesConflictCount(conflicts)}';
+
     if (compact) {
       return IconButton(
         icon: syncState.isSyncing
@@ -74,7 +81,7 @@ class CloudSyncStatusIndicator extends ConsumerWidget {
                 ),
               )
             : Icon(icon, color: color, size: 22),
-        tooltip: tooltip,
+        tooltip: fullTooltip,
         onPressed: syncState.isSyncing
             ? null
             : () => _handleSyncTap(context, ref),

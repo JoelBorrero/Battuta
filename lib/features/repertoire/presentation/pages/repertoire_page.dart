@@ -8,6 +8,7 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -19,6 +20,7 @@ import 'package:battuta/features/repertoire/domain/services/song_import_export_s
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/add_to_repertoire_sheet.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/notes_warnings.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/org_repertoire_view.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/repertoire_scope_bar.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
@@ -342,15 +344,20 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
         return;
       }
       final jsonStr = SongImportExportService.exportRepertoireToJson(songs);
+      final l10n = AppLocalizations.of(context);
+      final message = await withNotesNotice(
+        l10n,
+        ref.read(scoreRepositoryProvider),
+        songs,
+        l10n?.repertoireExported(songs.length) ??
+            'Exported ${songs.length} songs to clipboard (JSON)',
+      );
       await Clipboard.setData(ClipboardData(text: jsonStr));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: BattutaBrand.of(context).success,
-            content: Text(
-              AppLocalizations.of(context)?.repertoireExported(songs.length) ??
-                  'Exported ${songs.length} songs to clipboard (JSON)',
-            ),
+            content: Text(message),
           ),
         );
       }

@@ -5,18 +5,75 @@ import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 
+/// What saving a song does to its saved notes.
+enum NotesEffect {
+  /// Notes that fit go on fitting, or there are none.
+  kept,
+
+  /// Notes that fit stop fitting.
+  setAside,
+
+  /// Notes that fit go on fitting while a transposition moves the key, so they
+  /// stay at the old pitch unless they are moved too.
+  stays,
+
+  /// The notes couldn't be read.
+  unknown,
+}
+
+/// The answer to a question a save asks.
+enum SaveChoice { cancel, save, moveNotes }
+
+/// What a question says about [notes], `null` when there is nothing to say.
+String? notesEffectText(AppLocalizations l10n, NotesEffect notes) =>
+    switch (notes) {
+      NotesEffect.kept => null,
+      NotesEffect.setAside => l10n.notesSetAsideBody,
+      NotesEffect.stays => l10n.notesStayBody,
+      NotesEffect.unknown => l10n.notesUnreadBody,
+    };
+
 /// Asks whether to replace the stored song with the one on screen. Dismissing
 /// the question is cancelling it.
-Future<bool> askReplaceSong(BuildContext context) async {
+Future<bool> askReplaceSong(BuildContext context) async =>
+    await askReplaceSongOverNotes(context) == SaveChoice.save;
+
+/// [askReplaceSong] when the save also does something to the saved [notes]:
+/// the one question covers both. [canMove] offers to move them too.
+Future<SaveChoice> askReplaceSongOverNotes(
+  BuildContext context, {
+  NotesEffect notes = NotesEffect.kept,
+  bool canMove = false,
+}) {
   final l10n = _l10n(context);
-  final replace = await showDialog<bool>(
+  return askSaveQuestion(
+    context,
+    title: l10n.songChangedTitle,
+    body: notesEffectText(l10n, notes),
+    saveLabel: l10n.songChangedReplace,
+    canMove: canMove,
+  );
+}
+
+/// A question with Cancel and [saveLabel], and before them "Move the notes
+/// too" when [canMove].
+Future<SaveChoice> askSaveQuestion(
+  BuildContext context, {
+  required String title,
+  required String saveLabel,
+  String? body,
+  bool canMove = false,
+}) async {
+  final choice = await showDialog<SaveChoice>(
     context: context,
     builder: (_) => _SaveRefusedDialog(
-      message: l10n.songChangedTitle,
-      replaceLabel: l10n.songChangedReplace,
+      message: title,
+      body: body,
+      replaceLabel: saveLabel,
+      canMove: canMove,
     ),
   );
-  return replace ?? false;
+  return choice ?? SaveChoice.cancel;
 }
 
 /// Says why nothing was saved, over the sheet that stays open.
@@ -30,9 +87,16 @@ AppLocalizations _l10n(BuildContext context) =>
     AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
 
 class _SaveRefusedDialog extends StatelessWidget {
-  const _SaveRefusedDialog({required this.message, this.replaceLabel});
+  const _SaveRefusedDialog({
+    required this.message,
+    this.body,
+    this.replaceLabel,
+    this.canMove = false,
+  });
 
   final String message;
+  final String? body;
+  final bool canMove;
 
   /// `null` when Cancel is the only choice.
   final String? replaceLabel;
@@ -46,7 +110,14 @@ class _SaveRefusedDialog extends StatelessWidget {
       actionsOverflowButtonSpacing: 8,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: Text(message),
+      content: body == null ? null : Text(body!),
       actions: [
+        if (canMove)
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: minTarget),
+            onPressed: () => Navigator.of(context).pop(SaveChoice.moveNotes),
+            child: Text(_l10n(context).notesMoveToo),
+          ),
         TextButton(
           style: TextButton.styleFrom(
             foregroundColor: BattutaBrand.of(context).ink,
@@ -58,7 +129,7 @@ class _SaveRefusedDialog extends StatelessWidget {
         if (replaceLabel != null)
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: minTarget),
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: () => Navigator.of(context).pop(SaveChoice.save),
             child: Text(replaceLabel),
           ),
       ],

@@ -212,12 +212,8 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 
 ## Store notation for real (needs the owner)
 The `scores` table, repository and cloud sync exist, but only forks write to it. Before using it, solve:
-- **Owner question:** when chords change after notation was written, rebuild it, warn, or keep the notes of unchanged
-  sections? Until decided, never replace stored notes that no longer fit without asking (Transpose & save changes every
-  chord).
 - An open editor can hold old notation while a sync pulls newer notes; saving would win everywhere. Watch the row and ask.
-- Compare chord lengths too when deciding whether notes still fit, and decide what a transposed preview exports.
-- Then bring Save back, remove the notice, and use stored notation in Song detail, PDF and MIDI.
+- Part 3 is left: bring Save back in the notation editor and remove the notice. Song detail, PDF and MIDI already use the stored notes.
 - Offline fork: if copying the notes fails, the copy is made without them and says nothing
   (`song_sharing_repository_impl.dart:174-178`).
 - Needs a server change: notes written between the sync's check and a song's delete, or a delete from an older app, still remove them.
@@ -228,6 +224,11 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
 - From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
 - From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
+- From part 2: until the song list reloads after a change, the staff and the export use the list's song (`song_detail_page.dart:405,937`): the
+  staff can show the old chords' notes with no banner, and a song whose chord lengths didn't change can export new notes under the old key.
+- From part 2: Transpose & save asks nothing about notes that can't be read when the chord lengths stay the same (`song_detail_page.dart:148`).
+- From part 2: "Save the chords" is offered on a song with no chords (`notes_warnings.dart:61`); the buttons for two copies of the notes
+  ("delete this device's copy on all devices", `app_en.arb:4544`) read awkwardly and take four lines each at 320 pt with large text.
 
 ## From 026: Live session fixes
 - **Device check pending:** real Bonjour / Android NSD; on iOS, start from Setlist detail, lock for a minute, unlock, and

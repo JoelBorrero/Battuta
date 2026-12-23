@@ -19,11 +19,13 @@ Stream<T> watchForAccount<T>(
   var bound = false;
   String? boundId;
 
-  Future<void> bind(String? id) async {
+  void bind(String? id) {
     if (bound && id == boundId) return;
     bound = true;
     boundId = id;
-    await inner?.cancel();
+    // Not awaited: a listener that left while the old stream was closing
+    // would leave the new one subscribed for good.
+    unawaited(inner?.cancel());
     inner = build(id).listen(controller.add, onError: controller.addError);
   }
 

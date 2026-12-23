@@ -3857,4 +3857,111 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get notesSetAsideTitle => 'The saved notes will no longer match';
+
+  @override
+  String get notesSetAsideBody =>
+      'The saved notes are not deleted, but they won\'t be used until the chords match them again. The staff, PDF and MIDI will use the chords.';
+
+  @override
+  String get notesUnreadBody =>
+      'The saved notes couldn\'t be read. If this song has notes, they may stop matching the chords.';
+
+  @override
+  String get notesSaveChords => 'Save the chords';
+
+  @override
+  String get notesMoveToo => 'Move the notes too';
+
+  @override
+  String get notesExportTitle => 'The saved notes don\'t match the chords';
+
+  @override
+  String get notesExportBody =>
+      'The file will have the notes from the chords, not the saved ones. The saved notes stay as they are.';
+
+  @override
+  String get notesExportFromChords => 'Export from the chords';
+
+  @override
+  String get notesMismatchBanner =>
+      'The saved notes no longer match the chords. They are kept; the Musical Staff view can show them.';
+
+  @override
+  String get notesFromChords => 'From the chords';
+
+  @override
+  String get notesSaved => 'Saved notes';
+
+  @override
+  String get notesMayBeMissing =>
+      'Notes from another device may not be downloaded yet';
+
+  @override
+  String get notesUnreadStaff =>
+      'The saved notes couldn\'t be read. This shows the chords.';
+
+  @override
+  String notesConflictBanner(String date) {
+    return 'There is another copy of these notes in the cloud ($date).';
+  }
+
+  @override
+  String get notesKeepDevice =>
+      'Keep this device\'s copy and delete the cloud copy on all devices';
+
+  @override
+  String get notesUseCloud =>
+      'Keep the cloud copy and delete this device\'s copy on all devices';
+
+  @override
+  String get notesDecideLater => 'Decide later';
+
+  @override
+  String get notesChangedAgain => 'The notes changed. Choose again.';
+
+  @override
+  String get notesNotIncluded => 'Notes are not included';
+
+  @override
+  String get notesImportSetAside => 'Its notes will be set aside';
+
+  @override
+  String get notesImportUnread =>
+      'Its notes couldn\'t be read; they may be set aside';
+
+  @override
+  String notesConflictCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count songs have two copies of their notes',
+      one: '1 song has two copies of its notes',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get notesUnreadTitle => 'The saved notes couldn\'t be read';
+
+  @override
+  String get notesUnreadHint =>
+      'If this song has notes, they may stop matching the chords.';
+
+  @override
+  String get notesStayTitle => 'The saved notes can move too';
+
+  @override
+  String get notesStayBody =>
+      'If you don\'t move them, the saved notes stay at the old pitch, and they are still shown.';
+
+  @override
+  String notesConflictBoth(String device, String cloud) {
+    return 'There are two copies of these notes. This device: $device. Cloud: $cloud.';
+  }
+
+  @override
+  String get notesUseCloudOnly => 'Use the cloud copy';
 }

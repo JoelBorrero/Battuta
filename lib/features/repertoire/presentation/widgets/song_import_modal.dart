@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/theme/app_theme.dart';
 import 'package:battuta/app/theme/battuta_brand.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -20,7 +21,9 @@ import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.da
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/import_conflict_dialog.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/notes_warnings.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/song_changed_dialog.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
@@ -520,6 +523,7 @@ Unending [D]love amazing [G]grace
     required AppLocalizations? l10n,
   }) async {
     List<ImportEntry>? asked;
+    var askedNotes = <String, NotesEffect>{};
     ImportChoice? choice;
     while (true) {
       final read = await _readImport(songs, container);
@@ -539,7 +543,10 @@ Unending [D]love amazing [G]grace
       ];
       final newCount = entries.length - mine.length - others.length;
       // Nothing changed since the question was shown: the answer holds.
-      final answered = asked != null && _sameStored(asked, entries);
+      final answered =
+          asked != null &&
+          _sameStored(asked, entries) &&
+          mapEquals(askedNotes, read.notes);
       if (answered || mine.isEmpty) {
         final written = [
           for (final e in entries)
@@ -578,6 +585,12 @@ Unending [D]love amazing [G]grace
               deviceDate: e.stored!.song.updatedAt,
               fileDate: e.file.updatedAt,
               fileDated: !undated.contains(e.file),
+              extraLines: [
+                if (read.notes[e.stored!.song.id] == NotesEffect.setAside)
+                  _strings(l10n).notesImportSetAside,
+                if (read.notes[e.stored!.song.id] == NotesEffect.unknown)
+                  _strings(l10n).notesImportUnread,
+              ],
             ),
         ],
         others: [for (final e in others) e.stored!.song.title],
@@ -585,12 +598,20 @@ Unending [D]love amazing [G]grace
       );
       if (choice == null || !mounted || !_isStillOpen(context)) return null;
       asked = entries;
+      askedNotes = read.notes;
     }
   }
 
   /// The songs of the file against what is stored now, not against the list,
   /// which can be old.
-  Future<({List<ImportEntry>? entries, Failure? failure})> _readImport(
+  Future<
+    ({
+      List<ImportEntry>? entries,
+      Map<String, NotesEffect> notes,
+      Failure? failure,
+    })
+  >
+  _readImport(
     List<Song> songs,
     ProviderContainer container,
   ) async {
@@ -601,16 +622,32 @@ Unending [D]love amazing [G]grace
       (await repository.getSongById(song.id)).fold((f) {
         if (f.errorCode != BackendErrorCode.versionNotFound) failure = f;
       }, (found) => stored[song.id] = found);
-      if (failure != null) return (entries: null, failure: failure);
+      if (failure != null) {
+        return (
+          entries: null,
+          notes: <String, NotesEffect>{},
+          failure: failure,
+        );
+      }
     }
-    return (
-      entries: SongImportExportService.sortImport(
-        songs,
-        stored,
-        container.read(currentAccountIdProvider),
-      ),
-      failure: null,
+    final entries = SongImportExportService.sortImport(
+      songs,
+      stored,
+      container.read(currentAccountIdProvider),
     );
+    // What replacing each stored song of mine does to its saved notes.
+    final scores = container.read(scoreRepositoryProvider);
+    final notes = <String, NotesEffect>{};
+    for (final e in entries) {
+      if (e.kind != ImportKind.mine) continue;
+      final before = e.stored!.song;
+      notes[before.id] = (await readNotesEffect(
+        scores,
+        before: before,
+        after: e.toWrite,
+      )).effect;
+    }
+    return (entries: entries, notes: notes, failure: null);
   }
 
   /// Whether the stored songs, mine and of others, are those of the question.

@@ -3887,4 +3887,112 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get notesSetAsideTitle => 'Las notas guardadas dejarán de coincidir';
+
+  @override
+  String get notesSetAsideBody =>
+      'Las notas guardadas no se borran, pero no se usarán hasta que los acordes vuelvan a coincidir. El pentagrama, el PDF y el MIDI usarán los acordes.';
+
+  @override
+  String get notesUnreadBody =>
+      'No se pudieron leer las notas guardadas. Si esta canción tiene notas, pueden dejar de coincidir con los acordes.';
+
+  @override
+  String get notesSaveChords => 'Guardar los acordes';
+
+  @override
+  String get notesMoveToo => 'Mover también las notas';
+
+  @override
+  String get notesExportTitle =>
+      'Las notas guardadas no coinciden con los acordes';
+
+  @override
+  String get notesExportBody =>
+      'El archivo tendrá las notas generadas a partir de los acordes, no las guardadas. Las notas guardadas no cambian.';
+
+  @override
+  String get notesExportFromChords => 'Exportar según los acordes';
+
+  @override
+  String get notesMismatchBanner =>
+      'Las notas guardadas ya no coinciden con los acordes. Se conservan; la vista de pentagrama puede mostrarlas.';
+
+  @override
+  String get notesFromChords => 'Según los acordes';
+
+  @override
+  String get notesSaved => 'Notas guardadas';
+
+  @override
+  String get notesMayBeMissing =>
+      'Puede que las notas de otro dispositivo aún no se hayan descargado';
+
+  @override
+  String get notesUnreadStaff =>
+      'No se pudieron leer las notas guardadas. Se muestran los acordes.';
+
+  @override
+  String notesConflictBanner(String date) {
+    return 'Hay otra copia de estas notas en la nube ($date).';
+  }
+
+  @override
+  String get notesKeepDevice =>
+      'Conservar la copia de este dispositivo y borrar la de la nube en todos los dispositivos';
+
+  @override
+  String get notesUseCloud =>
+      'Conservar la copia de la nube y borrar la de este dispositivo en todos los dispositivos';
+
+  @override
+  String get notesDecideLater => 'Decidir más tarde';
+
+  @override
+  String get notesChangedAgain => 'Las notas cambiaron. Elige de nuevo.';
+
+  @override
+  String get notesNotIncluded => 'Las notas no se incluyen';
+
+  @override
+  String get notesImportSetAside => 'Sus notas quedarán apartadas';
+
+  @override
+  String get notesImportUnread =>
+      'No se pudieron leer sus notas; pueden quedar apartadas';
+
+  @override
+  String notesConflictCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count canciones tienen dos copias de sus notas',
+      one: '1 canción tiene dos copias de sus notas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get notesUnreadTitle => 'No se pudieron leer las notas guardadas';
+
+  @override
+  String get notesUnreadHint =>
+      'Si esta canción tiene notas, pueden dejar de coincidir con los acordes.';
+
+  @override
+  String get notesStayTitle => 'Las notas guardadas también se pueden mover';
+
+  @override
+  String get notesStayBody =>
+      'Si no las mueves, las notas guardadas se quedan en la altura anterior y se siguen mostrando.';
+
+  @override
+  String notesConflictBoth(String device, String cloud) {
+    return 'Hay dos copias de estas notas. Este dispositivo: $device. Nube: $cloud.';
+  }
+
+  @override
+  String get notesUseCloudOnly => 'Usar la copia de la nube';
 }

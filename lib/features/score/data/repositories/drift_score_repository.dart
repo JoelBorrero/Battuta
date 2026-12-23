@@ -14,6 +14,7 @@ import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/organizations/domain/repositories/account_session.dart';
 import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
+import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/section.dart';
@@ -99,9 +100,15 @@ class DriftScoreRepository implements ScoreRepository {
     final stored = row == null ? null : _rowToNotes(row);
     final account = _session?.userId;
     final song = await _songRow(id);
+    // Against the song as read here: a list on screen may still be older.
+    final mismatch =
+        stored != null &&
+        song != null &&
+        fittedScore(songFromRow(song), stored.score) == null;
     if (account == null || song == null || _isForeign(song)) {
       return SongNotes(
         stored: stored,
+        mismatch: mismatch,
         mayBeMissing:
             stored == null &&
             account != null &&
@@ -112,6 +119,7 @@ class DriftScoreRepository implements ScoreRepository {
     final conflict = await _record(account, CacheKind.scoreConflict, id);
     return SongNotes(
       stored: stored,
+      mismatch: mismatch,
       cloud: conflict == null ? null : _readableCloudNotes(conflict),
       mayBeMissing:
           stored == null &&
@@ -409,6 +417,60 @@ class DriftScoreRepository implements ScoreRepository {
       return Left(
         CacheFailure(
           message: 'Failed to save notes of song "$songId": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Either<Failure, Song>> saveSongWithNotes(
+    String songId, {
+    required Score notes,
+    required NotesRevision expected,
+    required Map<String, Object?> currentBasis,
+    required Future<Either<Failure, Song>> Function() saveSong,
+  }) async {
+    try {
+      return await db.transaction(() async {
+        final id = await db.currentSongId(songId);
+        final song = await _songRow(id);
+        if (song == null || song.deletedAt != null) {
+          return Left(BackendErrorCode.versionNotFound.failure());
+        }
+        if (_isForeign(song)) return Left(_notOwner(id));
+        final row = await _rowOfSong(id);
+        if (row == null || _rowToNotes(row).revision != expected) {
+          return Left(BackendErrorCode.notesChanged.failure());
+        }
+        if (!sameChordBasis(chordBasisOf(songFromRow(song)), currentBasis)) {
+          return Left(BackendErrorCode.chordsChanged.failure());
+        }
+        final saved = await saveSong();
+        return saved.fold(Left.new, (value) async {
+          final moved = notes.copyWith(
+            id: row.id,
+            metadata: {chordBasisKey: chordBasisOf(value)},
+          );
+          // The moved notes under the saved song's own chords, key and
+          // spelling: the stored score must not keep the old ones.
+          final fitted = fittedScore(value, moved);
+          // Thrown, not returned: it takes the song back too.
+          if (fitted == null) {
+            throw StateError('The moved notes do not fit the song.');
+          }
+          await _write(
+            fitted.copyWith(id: moved.id, metadata: moved.metadata),
+            songId: value.id,
+            existing: row,
+          );
+          return Right(value);
+        });
+      });
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to move the notes of song "$songId": $e',
           stackTrace: st,
         ),
       );
