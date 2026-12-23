@@ -1355,5 +1355,9 @@
   "songCopyTextAction": "Copiar texto / ChordPro",
   "songCopiedText": "Canción copiada (ChordPro)",
   "songCopyJsonAction": "Copiar JSON",
-  "songCopiedJson": "JSON de la canción copiado"
+  "songCopiedJson": "JSON de la canción copiado",
+  "removedFromSetlist": "Se quitó “{title}”",
+  "songsRemoved": "{count, plural, =1{Se quitó 1 canción} other{Se quitaron {count} canciones}}",
+  "undo": "Deshacer",
+  "setlistGone": "Esta lista ya no existe."
 }

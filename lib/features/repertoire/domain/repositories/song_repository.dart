@@ -71,4 +71,8 @@ abstract class SongRepository {
   ///
   /// Useful for reactive UI updates without manual refresh.
   Stream<List<Song>> watchAllSongs();
+
+  /// Emits how many versions the account owns that have reached the server,
+  /// whenever that changes. Zero in local mode.
+  Stream<int> watchUploadedCount();
 }

@@ -54,10 +54,10 @@ final _absencesProvider = StreamProvider.autoDispose
       (ref, id) => ref.watch(scheduleRepositoryProvider).watchAbsences(id),
     );
 
-/// The next service (today or later) of the organization, or `null`.
-final organizationNextServiceProvider = Provider.autoDispose
-    .family<ServiceEvent?, String>((ref, organizationId) {
-      final services = buildServiceEvents(
+/// Today's and later services of the organization, soonest first.
+final organizationServicesProvider = Provider.autoDispose
+    .family<List<ServiceEvent>, String>(
+      (ref, organizationId) => buildServiceEvents(
         now: ref.watch(calendarClockProvider)(),
         events: ref.watch(_eventsProvider(organizationId)).value ?? const [],
         schedules:
@@ -66,6 +66,12 @@ final organizationNextServiceProvider = Provider.autoDispose
             ref.watch(_assignmentsProvider(organizationId)).value ?? const [],
         absences:
             ref.watch(_absencesProvider(organizationId)).value ?? const [],
-      );
-      return services.isEmpty ? null : services.first;
-    });
+      ),
+    );
+
+/// The next service (today or later) of the organization, or `null`.
+final organizationNextServiceProvider = Provider.autoDispose
+    .family<ServiceEvent?, String>(
+      (ref, organizationId) =>
+          ref.watch(organizationServicesProvider(organizationId)).firstOrNull,
+    );

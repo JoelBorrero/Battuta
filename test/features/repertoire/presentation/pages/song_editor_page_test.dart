@@ -6,6 +6,7 @@ import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/presentation/pages/song_editor_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -129,7 +130,9 @@ void main() {
 
       final allSongsRes = await repository.getAllSongs();
       final allSongs = allSongsRes.getOrElse((_) => []);
-      expect(allSongs.any((s) => s.title == 'Blue in Green'), isTrue);
+      final created = allSongs.singleWhere((s) => s.title == 'Blue in Green');
+      // An id the first sync keeps.
+      expect(SyncPolicy.isUuid(created.id), isTrue);
     });
 
     testWidgets('loads and edits an existing song', (tester) async {

@@ -1,21 +1,34 @@
+import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/auth/domain/entities/auth_user.dart';
 import 'package:battuta/features/auth/domain/entities/user_profile.dart';
 import 'package:battuta/features/auth/presentation/providers/account_notice_provider.dart';
+import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
+import 'package:battuta/features/organizations/data/schedule_repository_impl.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
+import 'package:battuta/features/organizations/domain/entities/schedule.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
+import 'package:battuta/features/organizations/presentation/providers/organization_profile_providers.dart';
 import 'package:battuta/features/profile/presentation/pages/profile_page.dart';
 import 'package:battuta/features/profile/presentation/providers/photo_providers.dart';
+import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
+import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/team/presentation/providers/calendar_providers.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../../../support/fake_auth_repository.dart';
 import '../../../support/fake_organization_repository.dart';
 import '../../../support/fake_profile_image_picker.dart';
 import '../../../support/profile_harness.dart';
 import '../../../support/team_fixtures.dart';
+import '../../organizations/data/test_support.dart';
 
 void main() {
   late FakeAuthRepository auth;
@@ -680,6 +693,248 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('counts', () {
+    Finder valueOf(String key) =>
+        find.descendant(of: byKey(key), matching: find.byType(Text)).first;
+
+    String shown(WidgetTester tester, String key) =>
+        tester.widget<Text>(valueOf(key)).data!;
+
+    /// The database reads of the providers run between frames.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('upcoming adds up every organization, whichever is active', (
+      tester,
+    ) async {
+      // Not closed: `close` never returns under the test's fake clock once a
+      // stream was open. The database is in memory.
+      final db = newMemoryDb();
+      final session = FakeSession('u-me');
+      final cache = newCache(db, session);
+      // Offline: every refresh fails, the downloaded calendars stay.
+      final remote = MockSchedulesRemote();
+      final offline = BackendErrorCode.offline.failure();
+      when(() => remote.fetchEvents(any())).thenThrow(offline);
+      when(() => remote.fetchSchedules(any())).thenThrow(offline);
+      when(() => remote.fetchAssignments(any())).thenThrow(offline);
+      when(() => remote.fetchAbsences(any())).thenThrow(offline);
+      final schedules = ScheduleRepositoryImpl(
+        remote: remote,
+        cache: cache,
+        session: session,
+      );
+
+      Future<void> service(
+        String id,
+        String organizationId,
+        DateTime at, {
+        String memberId = '',
+        AssignmentResponse response = AssignmentResponse.pending,
+      }) async {
+        await cache.upsert(
+          'u-me',
+          CacheKind.event,
+          id,
+          CalendarEvent(
+            id: id,
+            organizationId: organizationId,
+            title: id,
+            dateTime: at,
+          ).toJson(),
+          scopeId: organizationId,
+        );
+        await cache.upsert(
+          'u-me',
+          CacheKind.assignment,
+          'a-$id',
+          EventAssignment(
+            id: 'a-$id',
+            organizationId: organizationId,
+            eventId: id,
+            instrument: 'keys',
+            memberId: memberId,
+            response: response,
+          ).toJson(),
+          scopeId: organizationId,
+        );
+      }
+
+      // Today is 2026-12-22, 15:00.
+      await service(
+        'earlier-today',
+        'org-1',
+        DateTime(2026, 12, 22, 9),
+        memberId: 'm1',
+      );
+      await service(
+        'yesterday',
+        'org-1',
+        DateTime(2026, 12, 21, 9),
+        memberId: 'm1',
+      );
+      await service(
+        'declined',
+        'org-2',
+        DateTime(2027, 1, 3, 9),
+        memberId: 'm2',
+        response: AssignmentResponse.declined,
+      );
+      await service(
+        'next-week',
+        'org-2',
+        DateTime(2026, 12, 29, 9),
+        memberId: 'm2',
+      );
+      await service(
+        'not-me',
+        'org-2',
+        DateTime(2026, 12, 30, 9),
+        memberId: 'm9',
+      );
+      await service(
+        'archived',
+        'org-3',
+        DateTime(2026, 12, 30, 9),
+        memberId: 'm3',
+      );
+
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        profileApp(
+          auth: auth,
+          organizations: FakeOrganizationRepository(
+            organizations: [
+              org('org-1', 'Grace Church'),
+              org('org-2', 'Youth Band', role: OrganizationRole.member),
+              org('org-3', 'Old Choir', archivedAt: DateTime(2026)),
+            ],
+            members: [
+              member('m1', 'u-me', 'Maria Lopez'),
+              member('m2', 'u-me', 'Maria Lopez', orgId: 'org-2'),
+              member('m3', 'u-me', 'Maria Lopez', orgId: 'org-3'),
+            ],
+          ),
+          schedules: schedules,
+          overrides: [
+            calendarClockProvider.overrideWithValue(
+              () => DateTime(2026, 12, 22, 15),
+            ),
+          ],
+        ),
+      );
+      await settle(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ProfilePage)),
+      );
+
+      expect(shown(tester, 'profile_stat_upcoming'), '3');
+      await container
+          .read(activeOrganizationSelectionProvider.notifier)
+          .select('org-2');
+      await settle(tester);
+      expect(container.read(activeOrganizationIdProvider), 'org-2');
+      expect(shown(tester, 'profile_stat_upcoming'), '3');
+
+      // The page is left: its calendars are let go.
+      expect(container.exists(organizationServicesProvider('org-1')), isTrue);
+      GoRouter.of(tester.element(find.byType(ProfilePage)))
+          .go(AppRoutes.initial);
+      await settle(tester);
+      for (final id in ['org-1', 'org-2']) {
+        expect(container.exists(organizationServicesProvider(id)), isFalse);
+      }
+
+      await tester.pumpWidget(const SizedBox());
+      // Drift closes a stream on a zero timer.
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('versions counts mine that reached the server', (tester) async {
+      // Not closed: `close` never returns under the test's fake clock once a
+      // stream was open. The database is in memory.
+      final db = newMemoryDb();
+      final songs = DriftSongRepository(db, session: FakeSession('u-me'));
+
+      Future<void> song(
+        String id, {
+        bool uploaded = false,
+        SongsCompanion also = const SongsCompanion(),
+      }) async {
+        await songs.saveSong(
+          Song(
+            id: id,
+            title: id,
+            artist: 'Artist',
+            key: 'G',
+            tempo: 72,
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          ),
+        );
+        await (db.update(db.songs)..where((t) => t.id.equals(id))).write(
+          also.copyWith(
+            remoteUpdatedAt: uploaded
+                ? const Value('2026-12-01T00:00:00Z')
+                : null,
+          ),
+        );
+      }
+
+      await song(
+        'uploaded',
+        uploaded: true,
+        also: const SongsCompanion(isDirty: Value(false)),
+      );
+      await song('edited-since', uploaded: true);
+      await song('never-uploaded');
+      await song(
+        'linked-not-uploaded',
+        also: const SongsCompanion(songWorkId: Value('work-1')),
+      );
+      await song(
+        'deleted',
+        uploaded: true,
+        also: SongsCompanion(deletedAt: Value(DateTime(2026))),
+      );
+      await song(
+        'somebody-elses',
+        uploaded: true,
+        also: const SongsCompanion(ownerId: Value('u-x')),
+      );
+      await song('seed-sample');
+
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        profileApp(auth: auth, organizations: repo(), songs: songs),
+      );
+      await settle(tester);
+
+      expect(shown(tester, 'profile_stat_versions'), '2');
+
+      // Its first upload counts at once.
+      await (db.update(
+        db.songs,
+      )..where((t) => t.id.equals('never-uploaded'))).write(
+        const SongsCompanion(remoteUpdatedAt: Value('2026-12-02T00:00:00Z')),
+      );
+      await settle(tester);
+      expect(shown(tester, 'profile_stat_versions'), '3');
+
+      // Cancels the database stream before the test ends.
+      await tester.pumpWidget(const SizedBox());
+      // Drift closes a stream on a zero timer.
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 }

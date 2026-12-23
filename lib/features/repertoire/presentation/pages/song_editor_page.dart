@@ -23,6 +23,7 @@ import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 /// A full-featured form page for creating or editing a song.
 ///
@@ -378,8 +379,7 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
     setState(() => _isSaving = true);
 
     try {
-      final songId =
-          widget.songId ?? 'song_${DateTime.now().millisecondsSinceEpoch}';
+      final songId = widget.songId ?? const Uuid().v4();
 
       final finalSections = <SongSection>[];
       for (var i = 0; i < _sections.length; i++) {

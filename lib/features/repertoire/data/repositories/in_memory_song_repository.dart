@@ -204,4 +204,8 @@ class InMemorySongRepository implements SongRepository {
     yield _songs.values.toList();
     yield* _controller.stream;
   }
+
+  /// Nothing kept here is ever uploaded.
+  @override
+  Stream<int> watchUploadedCount() => Stream.value(0);
 }

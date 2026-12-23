@@ -1,5 +1,6 @@
 import 'package:battuta/features/repertoire/data/datasources/cifra_club_service.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
+import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -105,6 +106,11 @@ Santo por siempre
       // Verify domain mapping to Battuta Song entity
       final domainSong = CifraClubService.toDomainSong(song, id: 'test_santo');
       expect(domainSong.id, equals('test_santo'));
+      // Without one, an id the first sync keeps.
+      expect(
+        SyncPolicy.isUuid(CifraClubService.toDomainSong(song).id),
+        isTrue,
+      );
       expect(domainSong.title, equals('Santo Por Siempre'));
       expect(domainSong.artist, equals('Adoración La IBI'));
       expect(domainSong.key, equals('G'));

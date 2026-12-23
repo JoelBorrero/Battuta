@@ -1,11 +1,15 @@
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
+import 'package:battuta/features/organizations/domain/repositories/schedule_repository.dart';
 import 'package:battuta/features/organizations/presentation/pages/organization_profile_page.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
 import 'package:battuta/features/profile/presentation/pages/profile_page.dart';
 import 'package:battuta/features/profile/presentation/providers/photo_providers.dart';
+import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
+import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -26,7 +30,8 @@ Widget profileApp({
   required FakeOrganizationRepository organizations,
   String initialLocation = AppRoutes.profile,
   Widget tab = const Text('tab page'),
-  FakeScheduleRepository? schedules,
+  ScheduleRepository? schedules,
+  SongRepository? songs,
   FakeOrganizationRepertoireRepository? repertoire,
   List<Override> overrides = const [],
 }) => ProviderScope(
@@ -40,6 +45,9 @@ Widget profileApp({
       repertoire ?? FakeOrganizationRepertoireRepository(),
     ),
     myLibraryProvider.overrideWithValue(const AsyncData(<Song>[])),
+    songRepositoryProvider.overrideWithValue(
+      songs ?? InMemorySongRepository(initialSongs: []),
+    ),
     // No real server: photos never resolve to a URL unless a test says so.
     photoUrlBuilderProvider.overrideWithValue((_, _) => null),
     activeOrganizationStorageProvider.overrideWithValue(MemoryStorage()),

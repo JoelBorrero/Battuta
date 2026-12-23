@@ -12,6 +12,7 @@ import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:uuid/uuid.dart';
 
 /// Structured song data parsed from a Cifra Club HTML response.
 class CifraClubParsedSong implements ScrapedSongResult {
@@ -401,7 +402,7 @@ class CifraClubService {
     List<String> tags = const ['cifraclub', 'worship'],
   }) {
     final now = DateTime.now();
-    final songId = id ?? 'cifra_${now.millisecondsSinceEpoch}';
+    final songId = id ?? const Uuid().v4();
 
     final songSections = <SongSection>[];
     for (var i = 0; i < parsed.sections.length; i++) {

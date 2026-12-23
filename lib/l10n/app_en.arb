@@ -4384,5 +4384,31 @@
   "songCopiedJson": "Song JSON copied to clipboard",
   "@songCopiedJson": {
     "description": "Message: the song was copied as JSON"
+  },
+  "removedFromSetlist": "Removed “{title}”",
+  "@removedFromSetlist": {
+    "description": "Message after a song is removed from a setlist",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "songsRemoved": "{count, plural, =1{1 song removed} other{{count} songs removed}}",
+  "@songsRemoved": {
+    "description": "Message after several songs are removed from a setlist",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "undo": "Undo",
+  "@undo": {
+    "description": "Action that takes back the last removal"
+  },
+  "setlistGone": "This setlist no longer exists.",
+  "@setlistGone": {
+    "description": "A change was meant for a setlist that was deleted"
   }
 }

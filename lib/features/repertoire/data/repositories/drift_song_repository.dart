@@ -385,4 +385,23 @@ class DriftSongRepository implements SongRepository {
               .map((rows) => rows.map(songFromRow).toList()),
     );
   }
+
+  @override
+  Stream<int> watchUploadedCount() {
+    return watchForAccount(_session, (account) {
+      if (account == null) return Stream.value(0);
+      final t = db.songs;
+      final count = t.id.count();
+      final query = db.selectOnly(t)
+        ..addColumns([count])
+        // `songWorkId` is no proof of an upload: linking sets it before one.
+        ..where(
+          t.accountId.equals(account) &
+              t.ownerId.equals(account) &
+              t.deletedAt.isNull() &
+              t.remoteUpdatedAt.isNotNull(),
+        );
+      return query.watchSingle().map((row) => row.read(count) ?? 0);
+    });
+  }
 }

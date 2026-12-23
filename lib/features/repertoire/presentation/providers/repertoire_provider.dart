@@ -6,11 +6,14 @@
 /// so the UI can react to loading / error / data states declaratively.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/seed/repertoire_seeder.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
+import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/repositories/song_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,17 +45,82 @@ class SetlistsNotifier extends AsyncNotifier<List<Setlist>> {
     res.fold((failure) => throw failure, (_) => ref.invalidateSelf());
   }
 
-  Future<void> deleteSetlist(String id) async {
-    final repo = ref.read(setlistRepositoryProvider);
-    final res = await repo.deleteSetlist(id);
-    res.fold((failure) => throw failure, (_) => ref.invalidateSelf());
+  /// The last write to an existing setlist, or `null` when none is running.
+  Future<void>? _lastWrite;
+
+  /// Runs writes to existing setlists one at a time, a failed one included.
+  Future<void> _inTurn(Future<void> Function() write) {
+    final previous = _lastWrite;
+    final run = previous == null ? write() : previous.then((_) => write());
+    final tail = run.then<void>((_) {}, onError: (Object _) {});
+    _lastWrite = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_lastWrite, tail)) _lastWrite = null;
+      }),
+    );
+    return run;
   }
 
-  Future<void> updateSetlist(Setlist setlist) async {
+  /// Applies [apply] to the setlist as it is stored when its turn comes, saves
+  /// it and reloads the list. Returning the setlist it was given saves nothing.
+  ///
+  /// Throws [SetlistGoneException] when [id] is not stored: a change never
+  /// creates a setlist.
+  Future<void> change(String id, Setlist Function(Setlist) apply) =>
+      _inTurn(() async {
+        final repo = ref.read(setlistRepositoryProvider);
+        // Not `getSetlistById`: it fails alike for "missing" and "unreadable".
+        final stored = (await repo.getAllSetlists()).fold(
+          (failure) => throw failure,
+          (setlists) => setlists.where((s) => s.id == id).firstOrNull,
+        );
+        if (stored == null) {
+          if (ref.mounted) ref.invalidateSelf();
+          throw const SetlistGoneException();
+        }
+        final changed = apply(stored);
+        if (!identical(changed, stored)) {
+          final res = await repo.saveSetlist(
+            changed.copyWith(
+              items: [
+                for (final (index, item) in changed.items.indexed)
+                  item.copyWith(orderIndex: index),
+              ],
+              updatedAt: DateTime.now(),
+            ),
+          );
+          res.fold((failure) => throw failure, (_) {});
+        }
+        if (ref.mounted) ref.invalidateSelf();
+      });
+
+  /// [change] for the songs alone. Returning the list it was given saves
+  /// nothing.
+  Future<void> changeItems(
+    String id,
+    List<SetlistItem> Function(List<SetlistItem>) apply,
+  ) => change(id, (setlist) {
+    final items = apply(setlist.items);
+    return identical(items, setlist.items)
+        ? setlist
+        : setlist.copyWith(items: items);
+  });
+
+  /// Waits its turn too: a save that ended after it would bring the setlist
+  /// back.
+  Future<void> deleteSetlist(String id) => _inTurn(() async {
     final repo = ref.read(setlistRepositoryProvider);
-    final res = await repo.saveSetlist(setlist);
-    res.fold((failure) => throw failure, (_) => ref.invalidateSelf());
-  }
+    final res = await repo.deleteSetlist(id);
+    res.fold((failure) => throw failure, (_) {
+      if (ref.mounted) ref.invalidateSelf();
+    });
+  });
+}
+
+/// The setlist a change was meant for is not stored any more.
+class SetlistGoneException implements Exception {
+  const SetlistGoneException();
 }
 
 /// Provides a single [Setlist] by its [id].

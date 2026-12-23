@@ -1327,13 +1327,9 @@ void main() {
 
         await container
             .read(setlistsProvider.notifier)
-            .updateSetlist(
-              setlist.copyWith(
-                items: [
-                  setlist.items[0].copyWith(orderIndex: 1),
-                  setlist.items[1].copyWith(orderIndex: 0),
-                ],
-              ),
+            .change(
+              setlist.id,
+              (s) => s.copyWith(items: [s.items[1], s.items[0]]),
             );
         await tester.pumpAndSettle();
 
@@ -1345,7 +1341,7 @@ void main() {
         // The performed song leaves the set: the followers hear where it is.
         await container
             .read(setlistsProvider.notifier)
-            .updateSetlist(setlist.copyWith(items: [setlist.items[1]]));
+            .change(setlist.id, (s) => s.copyWith(items: [setlist.items[1]]));
         await tester.pumpAndSettle();
 
         expect(sessions().length, before + 2);
@@ -1359,7 +1355,7 @@ void main() {
 
         await container
             .read(setlistsProvider.notifier)
-            .updateSetlist(setlist.copyWith(title: 'Morning'));
+            .change(setlist.id, (s) => s.copyWith(title: 'Morning'));
         await tester.pumpAndSettle();
 
         expect(sessions().length, before + 1);
@@ -1390,7 +1386,7 @@ void main() {
 
         await container
             .read(setlistsProvider.notifier)
-            .updateSetlist(setlist.copyWith(title: 'Morning'));
+            .change(setlist.id, (s) => s.copyWith(title: 'Morning'));
         await tester.pumpAndSettle();
 
         expect(service.published.length, sent);

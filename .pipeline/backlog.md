@@ -115,12 +115,10 @@ Product / ops:
   were verified on Android.
 - A session whose user no longer exists (e.g. after `supabase db reset`) stays "signed in": the profile says
   "connect to the internet" instead of signing out. Treat a missing profile for a signed-in user as signed out.
-- "Versions" on My profile counts local-mode songs too, so a brand-new account shows the device's songs.
 - A deactivated user's old photo object stays in Storage (unlinked, unguessable path); needs a server-side
   cleanup job (with the email scrub from 002).
 - The logo folder check accepts any uuid text form (uppercase, braced), only under the admin's own
   organization.
-- "Upcoming" counts only the active organization while the other tiles count across organizations.
 
 ## From 013: repertoire redesign
 - Wide windows lost the one-tap import / scan icons (now in the ⋮ menu); show them in the search row at
@@ -129,7 +127,6 @@ Product / ops:
 ## From 015: setlist detail redesign
 - `eventDate` is shown with `toLocal()`. If a date picker is added that stores a calendar day as UTC
   midnight, store it as local noon or a date-only value, or users west of UTC see the previous day.
-- Removing a song from a setlist has no confirmation or undo; consider an undo snackbar.
 
 ## From 016: settings redesign
 - Settings → Server shows "Configure Project URL & Anon Key" instead of the active server. The host is
@@ -281,3 +278,12 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - The scanner page's success message has an action, so it never leaves (`scanner_page.dart:51`); nothing links to that page
   today.
 - A write that ends with no listener, just after the list was rebuilt, can be missed until the next reload.
+
+## From 033: Stop hosting, Undo in setlists, profile counts
+- A follower who taps End reads "Everyone following this session will be disconnected", which is only true for the host.
+- Removing a song from a setlist, or a failed setlist edit, clears queued messages, a failed scan's Retry among them (see "From 031").
+- "Upcoming" on My profile keeps counting the old day if the page stays open across midnight.
+- After a failed edit the message reads "Something went wrong" with Undo, without saying that Undo restores the song removed before.
+- Undo tapped after signing out answers "This setlist no longer exists"; nothing is written.
+- No test pins that a refused edit in one setlist keeps the Undo of another (`setlist_detail_page.dart:108,110`).
+- **Owner, defaults to confirm:** 10 seconds for Undo; songs with unsent changes count in Versions; declined services count in Upcoming.

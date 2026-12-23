@@ -6,8 +6,8 @@ import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
-import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
-import 'package:battuta/features/team/presentation/providers/calendar_providers.dart';
+import 'package:battuta/features/organizations/presentation/providers/organization_profile_providers.dart';
+import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fpdart/fpdart.dart' hide Band;
 
@@ -40,15 +40,32 @@ final myInstrumentsProvider = Provider<List<String>>((ref) {
   return instruments.toList(growable: false);
 });
 
-/// How many song versions are in my library.
-final myVersionCountProvider = Provider<int>(
-  (ref) => ref.watch(myLibraryProvider).value?.length ?? 0,
+final _uploadedCountProvider = StreamProvider.autoDispose<int>(
+  (ref) => ref.watch(songRepositoryProvider).watchUploadedCount(),
 );
 
-/// How many upcoming services I am assigned to (active organization).
-final myUpcomingCountProvider = Provider<int>(
-  (ref) => ref.watch(myServicesProvider).length,
+/// How many versions I own that have reached the server.
+final myVersionCountProvider = Provider.autoDispose<int>(
+  (ref) => ref.watch(_uploadedCountProvider).value ?? 0,
 );
+
+/// My assignments from today on, in all my organizations: the entries "My
+/// services" lists for each. Disposed with the page, so their calendars are not
+/// kept open.
+final myUpcomingCountProvider = Provider.autoDispose<int>((ref) {
+  var count = 0;
+  for (final organization
+      in ref.watch(myOrganizationsProvider).value ?? const <Organization>[]) {
+    final me = ref.watch(myMembershipProvider(organization.id)).value;
+    if (me == null) continue;
+    for (final service in ref.watch(
+      organizationServicesProvider(organization.id),
+    )) {
+      count += service.assignments.where((a) => a.memberId == me.id).length;
+    }
+  }
+  return count;
+});
 
 /// The writes the Profile page makes about me.
 class ProfileActions {

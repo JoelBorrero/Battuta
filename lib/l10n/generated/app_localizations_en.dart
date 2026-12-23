@@ -3749,4 +3749,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get songCopiedJson => 'Song JSON copied to clipboard';
+
+  @override
+  String removedFromSetlist(String title) {
+    return 'Removed “$title”';
+  }
+
+  @override
+  String songsRemoved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count songs removed',
+      one: '1 song removed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get undo => 'Undo';
+
+  @override
+  String get setlistGone => 'This setlist no longer exists.';
 }

@@ -6,6 +6,8 @@
 /// - Follower Mode: find and join a session; its performance opens by itself.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/routes/app_routes.dart';
 import 'package:battuta/core/platform/screen_wake_lock.dart';
@@ -17,6 +19,7 @@ import 'package:battuta/features/live_session/presentation/widgets/performance_s
 import 'package:battuta/features/organizations/presentation/widgets/inbox_button.dart';
 import 'package:battuta/features/profile/presentation/widgets/profile_avatar_button.dart';
 import 'package:battuta/features/settings/presentation/providers/stage_preferences_provider.dart';
+import 'package:battuta/features/sync/domain/models/live_join_address.dart';
 import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
 import 'package:battuta/features/sync/presentation/providers/live_follow_provider.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
@@ -33,33 +36,16 @@ class LiveSessionPage extends ConsumerStatefulWidget {
 }
 
 class _LiveSessionPageState extends ConsumerState<LiveSessionPage> {
-  /// End stops the band's session, so a stray tap mid-song must not do it.
+  /// End and Stop hosting end the band's session, so a stray tap mid-song must
+  /// not do it.
   Future<void> _confirmEnd(
     BuildContext context,
     Future<void> Function() end,
   ) async {
-    final l10n = AppLocalizations.of(context);
+    final state = ref.read(liveSyncControllerProvider);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n?.endSessionConfirmTitle ?? 'End the live session?'),
-        content: Text(
-          l10n?.endSessionConfirmBody ??
-              'Everyone following this session will be disconnected.',
-        ),
-        actions: [
-          TextButton(
-            key: const ValueKey('live_end_cancel'),
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(l10n?.cancel ?? 'Cancel'),
-          ),
-          TextButton(
-            key: const ValueKey('live_end_confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(l10n?.endSessionAction ?? 'End'),
-          ),
-        ],
-      ),
+      builder: (_) => _EndSessionDialog(session: _sessionOf(state)),
     );
     if (confirmed == true) await end();
   }
@@ -439,7 +425,8 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage> {
                             ? (l10n?.liveDefaultSessionName ?? 'Live session')
                             : _nameController.text.trim(),
                       ),
-                      onStop: syncNotifier.disconnect,
+                      onStop: () =>
+                          _confirmEnd(context, syncNotifier.disconnect),
                     )
                   else ...[
                     if (!inSession &&
@@ -466,6 +453,77 @@ class _LiveSessionPageState extends ConsumerState<LiveSessionPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// What tells one session apart from another one.
+typedef _Session = ({bool isDirector, LiveJoinAddress? followingAddress});
+
+_Session _sessionOf(LiveSyncUiState state) =>
+    (isDirector: state.isDirector, followingAddress: state.followingAddress);
+
+/// "End the live session?" It answers only for [session]: when that one ends
+/// while it is open, it closes without an answer.
+class _EndSessionDialog extends ConsumerStatefulWidget {
+  const _EndSessionDialog({required this.session});
+
+  final _Session session;
+
+  @override
+  ConsumerState<_EndSessionDialog> createState() => _EndSessionDialogState();
+}
+
+class _EndSessionDialogState extends ConsumerState<_EndSessionDialog> {
+  @override
+  void initState() {
+    super.initState();
+    // A session that ended just before gives the listener nothing to hear.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _closeIfOver());
+  }
+
+  void _closeIfOver() {
+    if (!mounted) return;
+    final state = ref.read(liveSyncControllerProvider);
+    final over =
+        _sessionOf(state) != widget.session ||
+        state.status == LiveSyncStatus.disconnected ||
+        state.status == LiveSyncStatus.error;
+    if (!over) return;
+    // Removed, not popped: another dialog may be on top. An End that already
+    // closed it is still animating out.
+    final route = ModalRoute.of(context)!;
+    if (route.isActive) Navigator.of(context).removeRoute(route);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(
+      liveSyncControllerProvider.select((s) => (_sessionOf(s), s.status)),
+      // Looked at once the step that changed it is over: a server restart
+      // passes through "disconnected" on its way to "connecting".
+      (_, _) => Timer.run(_closeIfOver),
+    );
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      scrollable: true,
+      title: Text(l10n?.endSessionConfirmTitle ?? 'End the live session?'),
+      content: Text(
+        l10n?.endSessionConfirmBody ??
+            'Everyone following this session will be disconnected.',
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('live_end_cancel'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l10n?.cancel ?? 'Cancel'),
+        ),
+        TextButton(
+          key: const ValueKey('live_end_confirm'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(l10n?.endSessionAction ?? 'End'),
+        ),
+      ],
     );
   }
 }

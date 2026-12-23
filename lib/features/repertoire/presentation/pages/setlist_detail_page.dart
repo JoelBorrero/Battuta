@@ -8,6 +8,8 @@ library;
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/routes/app_routes.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/live_session/presentation/start_performance.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -17,12 +19,14 @@ import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_scope_providers.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/add_songs_to_setlist_sheet.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/add_to_setlist_sheet.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/setlist_date_stamp.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/setlist_item_row.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 class SetlistDetailPage extends ConsumerStatefulWidget {
   const SetlistDetailPage({required this.setlistId, super.key});
@@ -34,6 +38,13 @@ class SetlistDetailPage extends ConsumerStatefulWidget {
 }
 
 class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
+  /// The removals the Undo message on screen puts back.
+  _Removals? _removals;
+
+  /// The failures reported so far and the last one's message.
+  int _failures = 0;
+  String _lastFailure = '';
+
   void _confirmDeleteSetlist(Setlist setlist) {
     final l10n = AppLocalizations.of(context);
     showDialog<void>(
@@ -77,21 +88,39 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
     );
   }
 
-  /// Saves [updated]; a refusal (e.g. the role changed while the page was
-  /// open) is shown instead of thrown.
-  Future<void> _update(Setlist updated) async {
+  /// Runs [write]; a refusal (e.g. the role changed while the page was open)
+  /// is shown instead of thrown. Returns whether it went through.
+  Future<bool> _write(Future<void> Function(SetlistsNotifier) write) async {
     final l10n = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    final setlistId = widget.setlistId;
+    var done = true;
     try {
-      await ref.read(setlistsProvider.notifier).updateSetlist(updated);
+      await write(ref.read(setlistsProvider.notifier));
     } catch (e) {
+      done = false;
       if (l10n != null) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(backendErrorMessage(l10n, e))),
+        _failures++;
+        _lastFailure = setlistErrorMessage(l10n, e);
+        // An Undo that is up stays, unless this setlist refuses it too.
+        final offered = _offered[messenger];
+        final keepsUndo =
+            offered != null &&
+            offered.showing &&
+            !(offered.setlistId == setlistId && _isRefusal(e));
+        _showFailure(
+          messenger,
+          container,
+          l10n,
+          _lastFailure,
+          keepsUndo ? offered : null,
         );
       }
     }
-    ref.invalidate(setlistByIdProvider(widget.setlistId));
+    // Through the container: the page may be gone by now.
+    container.invalidate(setlistByIdProvider(setlistId));
+    return done;
   }
 
   void _showEditInfoDialog(Setlist setlist) {
@@ -137,18 +166,23 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
               final newDesc = descController.text.trim();
               Navigator.of(ctx).pop();
               if (newTitle.isNotEmpty) {
-                final updated = Setlist(
-                  id: setlist.id,
-                  title: newTitle,
-                  description: newDesc.isEmpty ? null : newDesc,
-                  eventDate: setlist.eventDate,
-                  items: setlist.items,
-                  tags: setlist.tags,
-                  createdAt: setlist.createdAt,
-                  updatedAt: DateTime.now(),
-                  organizationId: setlist.organizationId,
+                await _write(
+                  (notifier) => notifier.change(
+                    setlist.id,
+                    // Built anew: `copyWith` can't clear the description.
+                    (stored) => Setlist(
+                      id: stored.id,
+                      title: newTitle,
+                      description: newDesc.isEmpty ? null : newDesc,
+                      eventDate: stored.eventDate,
+                      items: stored.items,
+                      tags: stored.tags,
+                      createdAt: stored.createdAt,
+                      updatedAt: stored.updatedAt,
+                      organizationId: stored.organizationId,
+                    ),
+                  ),
                 );
-                await _update(updated);
               }
             },
             child: Text(l10n?.save ?? 'Save'),
@@ -168,69 +202,93 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
       context,
       available: available,
       libraryIsEmpty: allSongs.isEmpty,
-      onPick: (song, index) {
+      onPick: (song, _) {
         final newItem = SetlistItem(
-          id: 'item_${DateTime.now().millisecondsSinceEpoch}_$index',
+          id: const Uuid().v4(),
           songId: song.id,
-          orderIndex: setlist.items.length,
+          orderIndex: 0,
         );
-        _update(
-          Setlist(
-            id: setlist.id,
-            title: setlist.title,
-            description: setlist.description,
-            eventDate: setlist.eventDate,
-            items: [...setlist.items, newItem],
-            tags: setlist.tags,
-            createdAt: setlist.createdAt,
-            updatedAt: DateTime.now(),
-            organizationId: setlist.organizationId,
+        _write(
+          (notifier) => notifier.changeItems(
+            setlist.id,
+            (items) => items.any((i) => i.songId == song.id)
+                ? items
+                : [...items, newItem],
           ),
         );
       },
     );
   }
 
-  void _removeSongFromSetlist(Setlist setlist, int index) async {
-    final updatedItems = List<SetlistItem>.from(setlist.items)..removeAt(index);
-    final reindexed = [
-      for (var i = 0; i < updatedItems.length; i++)
-        updatedItems[i].copyWith(orderIndex: i),
-    ];
-    final updated = Setlist(
-      id: setlist.id,
-      title: setlist.title,
-      description: setlist.description,
-      eventDate: setlist.eventDate,
-      items: reindexed,
-      tags: setlist.tags,
-      createdAt: setlist.createdAt,
-      updatedAt: DateTime.now(),
-      organizationId: setlist.organizationId,
+  Future<void> _removeSongFromSetlist(SetlistItem item, String title) async {
+    // Taken now: the page may be left while the removal is saved, and Undo
+    // must still work then.
+    final l10n =
+        AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('en'));
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context);
+    final setlistId = widget.setlistId;
+    final failuresAtTap = _failures;
+
+    _Removal? removal;
+    final done = await _write(
+      (notifier) => notifier.changeItems(setlistId, (items) {
+        final index = items.indexWhere((i) => i.id == item.id);
+        // Gone, or stored under another id by now: nothing to undo.
+        if (index < 0) return items;
+        removal = (
+          item: items[index],
+          index: index,
+          previousId: index > 0 ? items[index - 1].id : null,
+          nextId: index + 1 < items.length ? items[index + 1].id : null,
+        );
+        return [...items]..removeAt(index);
+      }),
     );
-    await _update(updated);
+    final removed = removal;
+    if (!done || removed == null) return;
+
+    var batch = _removals;
+    if (batch == null || !batch.showing || batch.setlistId != setlistId) {
+      batch = _removals = _Removals(setlistId);
+    }
+    batch.entries.add(removed);
+    final summary = batch.entries.length == 1
+        ? l10n.removedFromSetlist(title)
+        : l10n.songsRemoved(batch.entries.length);
+    _offerUndo(
+      messenger,
+      container,
+      l10n,
+      batch,
+      // A failure reported after this tap has had no time to be read: it goes
+      // on the message that replaces it.
+      _failures == failuresAtTap ? summary : '$_lastFailure\n$summary',
+    );
   }
 
-  void _reorderSongs(Setlist setlist, int oldIndex, int newIndex) async {
-    final items = List<SetlistItem>.from(setlist.items);
-    final moved = items.removeAt(oldIndex);
-    items.insert(newIndex, moved);
+  void _reorderSongs(Setlist setlist, int oldIndex, int newIndex) {
+    // The move as it was drawn; what is stored may have changed since.
+    final drawn = [...setlist.items];
+    final moved = drawn.removeAt(oldIndex);
+    drawn.insert(newIndex, moved);
+    final previousId = newIndex > 0 ? drawn[newIndex - 1].id : null;
+    final nextId = newIndex + 1 < drawn.length ? drawn[newIndex + 1].id : null;
 
-    final reindexed = [
-      for (var i = 0; i < items.length; i++) items[i].copyWith(orderIndex: i),
-    ];
-    final updated = Setlist(
-      id: setlist.id,
-      title: setlist.title,
-      description: setlist.description,
-      eventDate: setlist.eventDate,
-      items: reindexed,
-      tags: setlist.tags,
-      createdAt: setlist.createdAt,
-      updatedAt: DateTime.now(),
-      organizationId: setlist.organizationId,
+    _write(
+      (notifier) => notifier.changeItems(setlist.id, (items) {
+        final index = items.indexWhere((i) => i.id == moved.id);
+        if (index < 0) return items;
+        return _insertedBeside(
+          [...items]..removeAt(index),
+          items[index],
+          previousId: previousId,
+          nextId: nextId,
+          index: newIndex,
+        );
+      }),
     );
-    await _update(updated);
   }
 
   /// Tempo that counts for [item]: its override, else the song's own.
@@ -538,10 +596,11 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
       if (tempo > 0) '$tempo BPM',
     ].join(' · ');
     final note = item.notes;
+    final title = song?.title ?? item.titleSnapshot ?? 'Song (${item.songId})';
 
     return SetlistItemRow(
       number: index + 1,
-      title: song?.title ?? item.titleSnapshot ?? 'Song (${item.songId})',
+      title: title,
       meta: meta.isNotEmpty
           ? meta
           : (song == null ? (l10n?.unknownArtist ?? 'Unknown artist') : null),
@@ -554,7 +613,7 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
       onTap: song == null
           ? null
           : () => context.push(AppRoutes.songDetail(song.id)),
-      onRemove: canEdit ? () => _removeSongFromSetlist(setlist, index) : null,
+      onRemove: canEdit ? () => _removeSongFromSetlist(item, title) : null,
       removeTooltip: l10n?.removeFromSetlistTooltip ?? 'Remove from setlist',
       dragHandle: canEdit
           ? ReorderableDragStartListener(
@@ -569,6 +628,150 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
           : null,
     );
   }
+}
+
+/// A removed entry and where it was.
+typedef _Removal = ({
+  SetlistItem item,
+  int index,
+  String? previousId,
+  String? nextId,
+});
+
+/// The removals from one setlist that share an Undo message.
+class _Removals {
+  _Removals(this.setlistId);
+
+  final String setlistId;
+  final List<_Removal> entries = [];
+
+  /// Whether the message that undoes them is still up: one more joins it.
+  bool showing = false;
+
+  /// Counts the messages, so a replaced one does not close the new one.
+  int messages = 0;
+}
+
+/// The batch last offered on each messenger, whichever page offered it.
+final _offered = Expando<_Removals>();
+
+/// Whether trying again cannot work.
+bool _isRefusal(Object error) =>
+    error is SetlistGoneException ||
+    (error is Failure &&
+        (error.errorCode == BackendErrorCode.notAdmin ||
+            error.errorCode == BackendErrorCode.notOwner));
+
+/// Shows [text] at once, so that nothing that follows can drop it unseen, with
+/// the Undo of [batch] when there is one.
+void _showFailure(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container,
+  AppLocalizations l10n,
+  String text,
+  _Removals? batch,
+) {
+  if (batch != null) {
+    _offerUndo(messenger, container, l10n, batch, text);
+    return;
+  }
+  messenger
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(content: Text(text)));
+}
+
+/// [items] with [item] put after [previousId], else before [nextId], else at
+/// [index].
+List<SetlistItem> _insertedBeside(
+  List<SetlistItem> items,
+  SetlistItem item, {
+  required String? previousId,
+  required String? nextId,
+  required int index,
+}) {
+  var at = items.indexWhere((i) => i.id == previousId) + 1;
+  if (at == 0) at = items.indexWhere((i) => i.id == nextId);
+  if (at < 0) at = index.clamp(0, items.length);
+  return [...items]..insert(at, item);
+}
+
+/// Shows [text] with an Undo for [batch], in front of whatever else is up.
+/// It uses nothing of the page, which may be gone when Undo is tapped.
+void _offerUndo(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container,
+  AppLocalizations l10n,
+  _Removals batch,
+  String text,
+) {
+  // Or Undo waits behind the message that is up, and those waiting with it.
+  messenger.clearSnackBars();
+  final message = ++batch.messages;
+  batch.showing = true;
+  _offered[messenger] = batch;
+  messenger
+      .showSnackBar(
+        SnackBar(
+          content: Text(
+            text,
+            // A failure carried along takes lines of its own.
+            maxLines: text.contains('\n') ? 6 : 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          duration: const Duration(seconds: 10),
+          // With an action, a message otherwise stays until it is dismissed.
+          persist: false,
+          action: SnackBarAction(
+            label: l10n.undo,
+            // The message is dark in both themes.
+            textColor: AppTheme.amberAccent,
+            onPressed: () => _undo(messenger, container, l10n, batch),
+          ),
+        ),
+      )
+      .closed
+      .then((_) {
+        if (batch.messages == message) batch.showing = false;
+      });
+}
+
+/// Puts the removed songs of [batch] back into the setlist as it is now.
+Future<void> _undo(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container,
+  AppLocalizations l10n,
+  _Removals batch,
+) async {
+  batch.showing = false;
+  try {
+    await container.read(setlistsProvider.notifier).changeItems(
+      batch.setlistId,
+      (items) {
+        var result = items;
+        // Last removed first, so each finds the neighbours it had.
+        for (final removal in batch.entries.reversed) {
+          if (result.any((i) => i.id == removal.item.id)) continue;
+          result = _insertedBeside(
+            result,
+            removal.item,
+            previousId: removal.previousId,
+            nextId: removal.nextId,
+            index: removal.index,
+          );
+        }
+        return result;
+      },
+    );
+  } catch (e) {
+    _showFailure(
+      messenger,
+      container,
+      l10n,
+      setlistErrorMessage(l10n, e),
+      _isRefusal(e) ? null : batch,
+    );
+  }
+  container.invalidate(setlistByIdProvider(batch.setlistId));
 }
 
 class _MenuRow extends StatelessWidget {

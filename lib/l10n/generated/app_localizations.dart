@@ -6575,6 +6575,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Song JSON copied to clipboard'**
   String get songCopiedJson;
+
+  /// Message after a song is removed from a setlist
+  ///
+  /// In en, this message translates to:
+  /// **'Removed “{title}”'**
+  String removedFromSetlist(String title);
+
+  /// Message after several songs are removed from a setlist
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 song removed} other{{count} songs removed}}'**
+  String songsRemoved(int count);
+
+  /// Action that takes back the last removal
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get undo;
+
+  /// A change was meant for a setlist that was deleted
+  ///
+  /// In en, this message translates to:
+  /// **'This setlist no longer exists.'**
+  String get setlistGone;
 }
 
 class _AppLocalizationsDelegate

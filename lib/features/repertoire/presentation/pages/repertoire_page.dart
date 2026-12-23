@@ -33,6 +33,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 /// The primary repertoire and setlists list page.
 class RepertoirePage extends ConsumerStatefulWidget {
@@ -95,7 +96,7 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
               if (title.isEmpty) return;
 
               final setlist = Setlist(
-                id: 'setlist_${DateTime.now().millisecondsSinceEpoch}',
+                id: const Uuid().v4(),
                 title: title,
                 description: descController.text.trim().isEmpty
                     ? null

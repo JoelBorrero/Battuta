@@ -13,6 +13,13 @@ import 'package:battuta/features/repertoire/presentation/providers/repertoire_sc
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+/// What to tell the user when a change to a setlist failed.
+String setlistErrorMessage(AppLocalizations l10n, Object error) =>
+    error is SetlistGoneException
+    ? l10n.setlistGone
+    : backendErrorMessage(l10n, error);
 
 /// Opens the sheet listing the setlists [song] can be added to.
 Future<void> showAddToSetlistSheet(BuildContext context, Song song) {
@@ -43,24 +50,24 @@ class AddToSetlistSheet extends ConsumerWidget {
     final notifier = ref.read(setlistsProvider.notifier);
     final container = ProviderScope.containerOf(context);
     final item = SetlistItem(
-      id: 'item_${DateTime.now().microsecondsSinceEpoch}',
+      id: const Uuid().v4(),
       songId: song.id,
-      orderIndex: setlist.items.length,
-    );
-    final updated = setlist.copyWith(
-      items: [...setlist.items, item],
-      updatedAt: DateTime.now(),
+      orderIndex: 0,
     );
     navigator.pop();
     try {
-      await notifier.updateSetlist(updated);
+      await notifier.changeItems(
+        setlist.id,
+        (items) =>
+            items.any((i) => i.songId == song.id) ? items : [...items, item],
+      );
       container.invalidate(setlistByIdProvider(setlist.id));
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.addedToSetlist(setlist.title))),
       );
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text(backendErrorMessage(l10n, e))),
+        SnackBar(content: Text(setlistErrorMessage(l10n, e))),
       );
     }
   }

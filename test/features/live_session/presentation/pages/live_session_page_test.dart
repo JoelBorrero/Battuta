@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:battuta/app/theme/app_theme.dart';
 
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/platform/screen_wake_lock.dart';
@@ -7,8 +10,11 @@ import 'package:battuta/features/repertoire/data/repositories/in_memory_setlist_
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/sync/data/lan_websocket_sync_service.dart';
+import 'package:battuta/features/sync/domain/models/live_join_address.dart';
 import 'package:battuta/features/sync/domain/models/live_session.dart';
+import 'package:battuta/features/sync/domain/services/live_sync_service.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +31,10 @@ void main() {
     resolver = FakeLanAddressResolver();
   });
 
-  Widget buildSubject({List<Setlist> setlists = const []}) {
+  Widget buildSubject({
+    List<Setlist> setlists = const [],
+    LanWebSocketSyncService? service,
+  }) {
     // Never reach the wake lock plugin, mDNS or the real network interfaces
     // from a widget test.
     return ProviderScope(
@@ -37,6 +46,7 @@ void main() {
         setlistRepositoryProvider.overrideWithValue(
           InMemorySetlistRepository(initialSetlists: setlists),
         ),
+        if (service != null) liveSyncServiceProvider.overrideWithValue(service),
       ],
       child: const MaterialApp(home: LiveSessionPage()),
     );
@@ -445,4 +455,283 @@ void main() {
       });
     }
   });
+
+  group('Stop hosting', () {
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(LiveSessionPage)));
+
+    LiveSyncUiState stateOf(ProviderContainer container) =>
+        container.read(liveSyncControllerProvider);
+
+    /// Hosts and connects one follower, then taps Stop hosting.
+    Future<({ProviderContainer container, LanWebSocketSyncService follower})>
+    hostAndStop(
+      WidgetTester tester, {
+      LanWebSocketSyncService? service,
+      bool tapStop = true,
+    }) async {
+      tester.view.physicalSize = const Size(800, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(buildSubject(service: service));
+      await tester.pumpAndSettle();
+      await hostSession(tester);
+      final container = containerOf(tester);
+      final follower = LanWebSocketSyncService();
+      addTearDown(follower.dispose);
+      await tester.runAsync(
+        () => follower.connect('127.0.0.1', stateOf(container).serverPort!),
+      );
+      await pumpUntil(
+        tester,
+        () => stateOf(container).followers.length == 1,
+        what: 'the follower',
+      );
+      if (tapStop) {
+        await tester.tap(find.byKey(const ValueKey('live_host_toggle')));
+        await tester.pumpAndSettle();
+      }
+      return (container: container, follower: follower);
+    }
+
+    Future<void> endReal(
+      WidgetTester tester,
+      ProviderContainer container,
+    ) async {
+      await tester.runAsync(
+        container.read(liveSyncControllerProvider.notifier).disconnect,
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 150)),
+      );
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('asks first; Cancel keeps everyone connected', (tester) async {
+      final t = await hostAndStop(tester);
+
+      expect(find.text('End the live session?'), findsOneWidget);
+      expect(
+        find.text('Everyone following this session will be disconnected.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('live_end_cancel')));
+      await tester.pumpAndSettle();
+
+      expect(stateOf(t.container).isHosting, isTrue);
+      expect(stateOf(t.container).followers, hasLength(1));
+      await endReal(tester, t.container);
+    });
+
+    testWidgets('asks with nobody connected too', (tester) async {
+      await tester.pumpWidget(buildSubject());
+      await tester.pumpAndSettle();
+      await hostSession(tester);
+
+      await tester.tap(find.byKey(const ValueKey('live_host_toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('End the live session?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('live_end_cancel')));
+      await tester.pumpAndSettle();
+      await endReal(tester, containerOf(tester));
+    });
+
+    testWidgets('End stops hosting, with no error while it closes', (
+      tester,
+    ) async {
+      final t = await hostAndStop(tester);
+
+      await tester.tap(find.byKey(const ValueKey('live_end_confirm')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await pumpUntil(
+        tester,
+        () =>
+            stateOf(t.container).status == LiveSyncStatus.disconnected &&
+            find.text('STANDALONE').evaluate().isNotEmpty,
+        what: 'the session to end',
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('End the live session?'), findsNothing);
+      expect(discovery.advertised, isNull);
+      await endReal(tester, t.container);
+    });
+
+    testWidgets('closes when the server fails, and ends nothing', (
+      tester,
+    ) async {
+      final service = _BreakableService();
+      final t = await hostAndStop(tester, service: service);
+      expect(find.text('End the live session?'), findsOneWidget);
+
+      service.broken.add(LiveSyncStatus.error);
+      await tester.pumpAndSettle();
+
+      expect(find.text('End the live session?'), findsNothing);
+      // Nothing was confirmed: the service was not told to leave.
+      expect(service.disconnects, 0);
+      await endReal(tester, t.container);
+    });
+
+    testWidgets('a restart after resuming keeps it open', (tester) async {
+      final t = await hostAndStop(tester);
+      final service =
+          t.container.read(liveSyncServiceProvider) as LanWebSocketSyncService;
+      final port = stateOf(t.container).serverPort!;
+      await tester.runAsync(service.closeServerSocket);
+
+      await tester.runAsync(
+        t.container.read(liveSyncControllerProvider.notifier).ensureHosting,
+      );
+      await tester.pumpAndSettle();
+
+      expect(stateOf(t.container).isHosting, isTrue);
+      expect(stateOf(t.container).serverPort, port);
+      expect(find.text('End the live session?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('live_end_cancel')));
+      await tester.pumpAndSettle();
+      await endReal(tester, t.container);
+    });
+
+    testWidgets('a link to another session and Join: it is gone and the new '
+        'session lives', (tester) async {
+      final other = LanWebSocketSyncService();
+      addTearDown(other.dispose);
+      late int otherPort;
+      await tester.runAsync(() async {
+        otherPort = await other.startDirectorServer(
+          address: InternetAddress.loopbackIPv4,
+          port: 0,
+        );
+      });
+      final t = await hostAndStop(tester);
+      expect(find.text('End the live session?'), findsOneWidget);
+
+      await tester.runAsync(
+        () => t.container
+            .read(liveSyncControllerProvider.notifier)
+            .handleLiveLink(
+              LiveJoinAddress(host: '127.0.0.1', port: otherPort),
+            ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Leave the current session?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('live_switch_join')));
+      await tester.pumpAndSettle();
+      await pumpUntil(
+        tester,
+        () =>
+            other.connectedFollowersCount == 1 &&
+            stateOf(t.container).isConnected &&
+            !stateOf(t.container).isDirector,
+        what: 'the switch',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('End the live session?'), findsNothing);
+      expect(stateOf(t.container).isConnected, isTrue);
+      expect(other.connectedFollowersCount, 1);
+      await endReal(tester, t.container);
+    });
+
+    testWidgets('a session that ended just before it opened closes it', (
+      tester,
+    ) async {
+      final t = await hostAndStop(tester, tapStop: false);
+
+      await tester.tap(find.byKey(const ValueKey('live_host_toggle')));
+      await tester.runAsync(
+        t.container.read(liveSyncControllerProvider.notifier).disconnect,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('End the live session?'), findsNothing);
+      await endReal(tester, t.container);
+    });
+
+    // With the test font (wider than any real one) the header row of the page
+    // behind overflows in Spanish, before the dialog is there.
+    for (final (locale, title, behind) in [
+      ('en', 'End the live session?', 'null'),
+      (
+        'es',
+        '¿Terminar la sesión en vivo?',
+        'A RenderFlex overflowed by 103 pixels on the right.',
+      ),
+    ]) {
+      for (final (name, theme) in [
+        ('light', AppTheme.light),
+        ('dark', AppTheme.dark),
+      ]) {
+        testWidgets('fits 320 pt at 160% text ($locale, $name)', (
+          tester,
+        ) async {
+          tester.view.physicalSize = const Size(320, 640);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          final service = FakeLiveSyncService(
+            status: LiveSyncStatus.connected,
+            mode: LiveSyncMode.follower,
+          );
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                screenWakeLockProvider.overrideWithValue(FakeScreenWakeLock()),
+                liveSessionDiscoveryProvider.overrideWithValue(discovery),
+                lanAddressResolverProvider.overrideWithValue(resolver),
+                liveDeviceNameProvider.overrideWithValue('Test iPad'),
+                liveSyncServiceProvider.overrideWithValue(service),
+                setlistRepositoryProvider.overrideWithValue(
+                  InMemorySetlistRepository(initialSetlists: const []),
+                ),
+              ],
+              child: MaterialApp(
+                theme: theme,
+                locale: Locale(locale),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: const TextScaler.linear(1.6)),
+                  child: child!,
+                ),
+                home: const LiveSessionPage(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect('${tester.takeException()}', behind);
+          await tester.tap(find.byKey(const ValueKey('live_end_button')));
+          await tester.pumpAndSettle();
+
+          expect(find.text(title), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  });
+}
+
+/// The real service, whose status a test can break from outside.
+class _BreakableService extends LanWebSocketSyncService {
+  final broken = StreamController<LiveSyncStatus>.broadcast();
+  int disconnects = 0;
+
+  @override
+  Stream<LiveSyncStatus> get statusStream {
+    final merged = StreamController<LiveSyncStatus>.broadcast();
+    super.statusStream.listen(merged.add);
+    broken.stream.listen(merged.add);
+    return merged.stream;
+  }
+
+  @override
+  Future<void> disconnect() {
+    disconnects++;
+    return super.disconnect();
+  }
 }
