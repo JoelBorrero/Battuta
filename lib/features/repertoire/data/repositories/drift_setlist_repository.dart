@@ -105,51 +105,59 @@ class DriftSetlistRepository implements SetlistRepository {
   Future<Either<Failure, Setlist>> saveSetlist(Setlist setlist) async {
     try {
       final account = _account;
-      final existing = await (db.select(
-        db.setlists,
-      )..where((t) => t.id.equals(setlist.id))).getSingleOrNull();
-      if (existing != null &&
-          existing.accountId != null &&
-          existing.accountId != account) {
-        return Left(
-          BackendErrorCode.notOwner.failure(
-            message: 'Setlist "${setlist.id}" belongs to another account.',
-          ),
+      return await db.transaction(() async {
+        final existing = await (db.select(
+          db.setlists,
+        )..where((t) => t.id.equals(setlist.id))).getSingleOrNull();
+        if (existing != null &&
+            existing.accountId != null &&
+            existing.accountId != account) {
+          return Left(
+            BackendErrorCode.notOwner.failure(
+              message: 'Setlist "${setlist.id}" belongs to another account.',
+            ),
+          );
+        }
+        // A setlist never changes between personal and organization.
+        final organizationId = existing != null
+            ? existing.organizationId
+            : setlist.organizationId;
+        final denied = _writeDenied(organizationId);
+        if (denied != null) return Left(denied);
+
+        final localOnly = setlist.id.startsWith(localOnlyIdPrefix);
+        final accountId = existing != null
+            ? existing.accountId
+            : (localOnly ? null : account);
+
+        // A screen may still hold the id a song had before the first sync.
+        final items = [
+          for (final item in setlist.items)
+            item.copyWith(songId: await db.currentSongId(item.songId)),
+        ];
+
+        final companion = SetlistsCompanion(
+          id: Value(setlist.id),
+          title: Value(setlist.title),
+          description: Value(setlist.description),
+          eventDate: Value(setlist.eventDate),
+          itemsJson: Value(jsonEncode(items.map((i) => i.toJson()).toList())),
+          tagsJson: Value(jsonEncode(setlist.tags)),
+          createdAt: Value(setlist.createdAt),
+          updatedAt: Value(setlist.updatedAt),
+          organizationId: Value(organizationId),
+          isDirty: Value(accountId != null),
+          deletedAt: const Value(null),
+          remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
+          accountId: Value(accountId),
+          editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
         );
-      }
-      // A setlist never changes between personal and organization.
-      final organizationId = existing != null
-          ? existing.organizationId
-          : setlist.organizationId;
-      final denied = _writeDenied(organizationId);
-      if (denied != null) return Left(denied);
 
-      final localOnly = setlist.id.startsWith(localOnlyIdPrefix);
-      final accountId = existing != null
-          ? existing.accountId
-          : (localOnly ? null : account);
-
-      final companion = SetlistsCompanion(
-        id: Value(setlist.id),
-        title: Value(setlist.title),
-        description: Value(setlist.description),
-        eventDate: Value(setlist.eventDate),
-        itemsJson: Value(
-          jsonEncode(setlist.items.map((i) => i.toJson()).toList()),
-        ),
-        tagsJson: Value(jsonEncode(setlist.tags)),
-        createdAt: Value(setlist.createdAt),
-        updatedAt: Value(setlist.updatedAt),
-        organizationId: Value(organizationId),
-        isDirty: Value(accountId != null),
-        deletedAt: const Value(null),
-        remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
-        accountId: Value(accountId),
-        editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
-      );
-
-      await db.into(db.setlists).insertOnConflictUpdate(companion);
-      return Right(setlist.copyWith(organizationId: organizationId));
+        await db.into(db.setlists).insertOnConflictUpdate(companion);
+        return Right(
+          setlist.copyWith(organizationId: organizationId, items: items),
+        );
+      });
     } catch (e, st) {
       return Left(
         CacheFailure(

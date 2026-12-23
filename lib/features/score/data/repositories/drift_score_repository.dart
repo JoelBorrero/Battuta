@@ -7,10 +7,13 @@ library;
 
 import 'dart:convert';
 
+import 'package:battuta/core/database/account_scoped_stream.dart';
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/organizations/domain/repositories/account_session.dart';
+import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/section.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
@@ -18,13 +21,23 @@ import 'package:battuta/features/score/domain/repositories/score_repository.dart
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart';
 import 'package:fpdart/fpdart.dart';
+import 'package:uuid/uuid.dart';
+
+/// The id of the first notes of the song [songId]: the same on every device. A
+/// song whose id is not a UUID yet cannot have one.
+String firstNotesId(String songId) => SyncPolicy.isUuid(songId)
+    ? const Uuid().v5(Namespace.url.value, songId)
+    : 'score-$songId';
 
 /// Concrete [ScoreRepository] backed by [AppDatabase].
 ///
 /// A score belongs to the song version named by its `songId`. Scores of
-/// versions owned by somebody else are read-only (`not_owner`). Deleting a
-/// score that already reached the backend leaves a tombstone until the cloud
-/// sync has pushed the deletion.
+/// versions owned by somebody else are read-only (`not_owner`), and their
+/// unsynced rows (another account's on a shared device) are never read by song.
+/// A song can have more than one row: see [_rowOfSong].
+///
+/// Deleting a score that already reached the backend leaves a tombstone until
+/// the cloud sync has pushed the deletion.
 class DriftScoreRepository implements ScoreRepository {
   /// Creates a [DriftScoreRepository] with the given [AppDatabase].
   DriftScoreRepository(this.db, {this._session});
@@ -39,10 +52,47 @@ class DriftScoreRepository implements ScoreRepository {
     final song = await (db.select(
       db.songs,
     )..where((t) => t.id.equals(songId))).getSingleOrNull();
-    if (song == null) return false;
+    return song != null && _isForeign(song);
+  }
+
+  bool _isForeign(SongEntry song) {
     final account = _session?.userId;
     return (song.ownerId != null && song.ownerId != account) ||
         (song.accountId != null && song.accountId != account);
+  }
+
+  Future<SongEntry?> _songRow(String id) =>
+      (db.select(db.songs)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  /// The one row that stands for the notes of the song [songId]: unsynced
+  /// first, then the latest edit, then the id.
+  Future<ScoreEntry?> _rowOfSong(String songId) async {
+    final song = await _songRow(songId);
+    final foreign = song != null && _isForeign(song);
+    final query = db.select(db.scores)
+      ..where((t) => t.songId.equals(songId) & t.deletedAt.isNull())
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.isDirty),
+        (t) => OrderingTerm.desc(t.editedAtMs),
+        (t) => OrderingTerm.asc(t.id),
+      ])
+      ..limit(1);
+    if (foreign) query.where((t) => t.isDirty.equals(false));
+    return query.getSingleOrNull();
+  }
+
+  /// [_rowOfSong] of the id the song has now.
+  Future<ScoreEntry?> _rowOfCurrentSong(String songId) =>
+      db.transaction(() async => _rowOfSong(await db.currentSongId(songId)));
+
+  StoredNotes _rowToNotes(ScoreEntry row) => StoredNotes(
+    score: _rowToScore(row),
+    revision: (editedAtMs: row.editedAtMs, sectionsJson: row.sectionsJson),
+  );
+
+  Future<StoredNotes?> _readNotes(String songId) async {
+    final row = await _rowOfCurrentSong(songId);
+    return row == null ? null : _rowToNotes(row);
   }
 
   Failure _notOwner(String id) => BackendErrorCode.notOwner.failure(
@@ -73,10 +123,7 @@ class DriftScoreRepository implements ScoreRepository {
   @override
   Future<Either<Failure, Score?>> getScoreBySongId(String songId) async {
     try {
-      final row =
-          await (db.select(db.scores)
-                ..where((t) => t.songId.equals(songId) & t.deletedAt.isNull()))
-              .getSingleOrNull();
+      final row = await _rowOfCurrentSong(songId);
       if (row == null) {
         return const Right(null);
       }
@@ -98,30 +145,8 @@ class DriftScoreRepository implements ScoreRepository {
   }) async {
     try {
       if (await _isForeignVersion(songId)) return Left(_notOwner(score.id));
-      final existing = await (db.select(
-        db.scores,
-      )..where((t) => t.id.equals(score.id))).getSingleOrNull();
-      final companion = ScoresCompanion(
-        id: Value(score.id),
-        songId: Value(songId),
-        title: Value(score.title),
-        composer: Value(score.composer),
-        artist: Value(score.artist),
-        timeSignatureJson: Value(jsonEncode(score.timeSignature.toJson())),
-        keySignature: Value(score.keySignature),
-        tempo: Value(score.tempo),
-        sectionsJson: Value(
-          jsonEncode(score.sections.map((s) => s.toJson()).toList()),
-        ),
-        metadataJson: Value(jsonEncode(score.metadata)),
-        updatedAt: Value(DateTime.now()),
-        isDirty: const Value(true),
-        deletedAt: const Value(null),
-        remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
-        editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
-      );
-
-      await db.into(db.scores).insertOnConflictUpdate(companion);
+      final existing = await _scoreRow(score.id);
+      await _write(score, songId: songId, existing: existing);
       return Right(score);
     } catch (e, st) {
       return Left(
@@ -132,6 +157,121 @@ class DriftScoreRepository implements ScoreRepository {
       );
     }
   }
+
+  @override
+  Future<Either<Failure, StoredNotes?>> getNotes(String songId) async {
+    try {
+      return Right(await _readNotes(songId));
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to retrieve notes of song "$songId": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
+
+  @override
+  Stream<StoredNotes?> watchNotes(String songId) => watchForAccount(
+    _session,
+    // Read again on every change: the song may be renamed or change owner.
+    (_) => db
+        .customSelect(
+          'SELECT 1 AS notes_changed',
+          readsFrom: {db.songs, db.scores},
+        )
+        .watch()
+        .asyncMap((_) => _readNotes(songId)),
+  );
+
+  @override
+  Future<Either<Failure, StoredNotes>> saveNotes(
+    String songId,
+    Score score, {
+    required NotesRevision? expected,
+    required Map<String, Object?> currentBasis,
+    required Map<String, Object?> writtenFor,
+  }) async {
+    try {
+      return await db.transaction(() async {
+        final id = await db.currentSongId(songId);
+        final song = await _songRow(id);
+        if (song == null || song.deletedAt != null) {
+          return Left(
+            BackendErrorCode.versionNotFound.failure(
+              message: 'Song with ID "$songId" not found.',
+            ),
+          );
+        }
+        if (_isForeign(song)) return Left(_notOwner(id));
+
+        final row = await _rowOfSong(id);
+        final revision = row == null ? null : _rowToNotes(row).revision;
+        if (revision != expected) {
+          return Left(BackendErrorCode.notesChanged.failure());
+        }
+        if (!sameChordBasis(chordBasisOf(songFromRow(song)), currentBasis)) {
+          return Left(BackendErrorCode.chordsChanged.failure());
+        }
+
+        var scoreId = row?.id ?? firstNotesId(id);
+        var existing = row ?? await _scoreRow(scoreId);
+        // Never over the notes of another song.
+        if (existing != null && existing.songId != id) {
+          scoreId = const Uuid().v4();
+          existing = null;
+        }
+        await _write(
+          // The basis alone: no copy of the song's private notes.
+          score.copyWith(id: scoreId, metadata: {chordBasisKey: writtenFor}),
+          songId: id,
+          existing: existing,
+        );
+        return Right(_rowToNotes((await _scoreRow(scoreId))!));
+      });
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to save notes of song "$songId": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
+
+  Future<ScoreEntry?> _scoreRow(String id) =>
+      (db.select(db.scores)..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  /// Writes [score] as an unsynced row, keeping what the sync knows of
+  /// [existing], the row with its id.
+  Future<void> _write(
+    Score score, {
+    required String? songId,
+    required ScoreEntry? existing,
+  }) => db
+      .into(db.scores)
+      .insertOnConflictUpdate(
+        ScoresCompanion(
+          id: Value(score.id),
+          songId: Value(songId),
+          title: Value(score.title),
+          composer: Value(score.composer),
+          artist: Value(score.artist),
+          timeSignatureJson: Value(jsonEncode(score.timeSignature.toJson())),
+          keySignature: Value(score.keySignature),
+          tempo: Value(score.tempo),
+          sectionsJson: Value(
+            jsonEncode(score.sections.map((s) => s.toJson()).toList()),
+          ),
+          metadataJson: Value(jsonEncode(score.metadata)),
+          updatedAt: Value(DateTime.now()),
+          isDirty: const Value(true),
+          deletedAt: const Value(null),
+          remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
+          editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
+        ),
+      );
 
   @override
   Future<Either<Failure, void>> deleteScore(String id) async {

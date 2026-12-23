@@ -107,6 +107,18 @@ class SetlistsNotifier extends AsyncNotifier<List<Setlist>> {
         : setlist.copyWith(items: items);
   });
 
+  /// Appends [item] unless the setlist already has its song, under the id the
+  /// caller holds or the one the first sync renamed it to.
+  Future<void> addItem(String id, SetlistItem item) {
+    final renames = ref.read(appDatabaseProvider).renamedSongIds;
+    return changeItems(id, (items) {
+      final songIds = {item.songId, renames[item.songId]};
+      return items.any((i) => songIds.contains(i.songId))
+          ? items
+          : [...items, item];
+    });
+  }
+
   /// Waits its turn too: a save that ended after it would bring the setlist
   /// back.
   Future<void> deleteSetlist(String id) => _inTurn(() async {
@@ -218,7 +230,21 @@ class Repertoire extends _$Repertoire {
       }, savedSongs.add);
     }
     if (ref.mounted) {
-      if (state.hasValue) {
+      // A song the first sync renamed may still be listed under its old id:
+      // it was saved under another id than asked, or the caller already had
+      // the new one and the list does not.
+      final asked = {for (final s in songs) s.id};
+      final listed = {for (final s in state.value ?? const <Song>[]) s.id};
+      final renamed = savedSongs.any(
+        (s) =>
+            !asked.contains(s.id) ||
+            !listed.contains(s.id) &&
+                ref
+                    .read(appDatabaseProvider)
+                    .renamedSongIds
+                    .containsValue(s.id),
+      );
+      if (state.hasValue && !renamed) {
         final current = state.value ?? [];
         final currentMap = {for (final s in current) s.id: s};
         for (final s in savedSongs) {
@@ -254,8 +280,9 @@ class Repertoire extends _$Repertoire {
     final error = (await repository.deleteSong(songId)).getLeft().toNullable();
     if (error == null) {
       if (ref.mounted) {
-        // The list was not loaded: there was nothing to remove it from.
-        if (songs == null) ref.invalidateSelf();
+        // The list was not loaded, or does not know this id (the song was
+        // renamed): there was nothing to remove it from.
+        if (index < 0) ref.invalidateSelf();
         _removeDeleted(songId);
         _forget(songId);
       }
@@ -272,7 +299,8 @@ class Repertoire extends _$Repertoire {
       _removeDeleted(songId);
       _forget(songId);
     }
-    if (songs == null) {
+    final renamed = stored.fold((_) => false, (s) => s.id != songId);
+    if (songs == null || renamed) {
       ref.invalidateSelf();
     } else if (!gone && previous != null) {
       final restored = stored.getOrElse((_) => previous);
@@ -324,6 +352,11 @@ class Repertoire extends _$Repertoire {
       return error;
     }
     if (saved case final value?) {
+      // Saved under the id a sync renamed it to: the list is read again.
+      if (value.id != song.id) {
+        ref.invalidateSelf();
+        return null;
+      }
       _patch(
         (list) => isNew && !list.any((s) => s.id == value.id)
             // A reload that ended before the save listed the songs without it.
@@ -337,6 +370,10 @@ class Repertoire extends _$Repertoire {
     // Show what is really stored.
     final stored = await repository.getSongById(song.id);
     if (!ref.mounted) return error;
+    if (stored.fold((_) => false, (s) => s.id != song.id)) {
+      ref.invalidateSelf();
+      return error;
+    }
     stored.fold((failure) {
       if (failure.errorCode == BackendErrorCode.versionNotFound) {
         _patch((list) => _without(list, song.id));

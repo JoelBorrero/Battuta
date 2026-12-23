@@ -44,6 +44,16 @@ void main() {
       }
     });
 
+    test('the refusals of a notes save are client side', () {
+      for (final code in [
+        BackendErrorCode.notesChanged,
+        BackendErrorCode.chordsChanged,
+      ]) {
+        expect(BackendErrorCode.documented, isNot(contains(code)));
+        expect(code.failure(), isA<ServerFailure>());
+      }
+    });
+
     test('unknown or null messages map to unknown and never throw', () {
       expect(BackendErrorCode.fromMessage('something odd'), BackendErrorCode.unknown);
       expect(BackendErrorCode.fromMessage(null), BackendErrorCode.unknown);

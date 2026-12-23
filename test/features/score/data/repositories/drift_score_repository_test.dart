@@ -1,4 +1,12 @@
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
+import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
+import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
 import 'package:battuta/features/score/domain/entities/chord_symbol.dart';
 import 'package:battuta/features/score/domain/entities/measure.dart';
@@ -8,8 +16,15 @@ import 'package:battuta/features/score/domain/entities/rhythmic_value.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/section.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
+import 'package:battuta/features/score/domain/repositories/score_repository.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart' hide State;
+import 'package:uuid/uuid.dart';
+
+import '../../../../support/fake_account_session.dart';
 
 void main() {
   late AppDatabase db;
@@ -23,6 +38,8 @@ void main() {
   tearDown(() async {
     await db.close();
   });
+
+  notesTests(() => db);
 
   group(
     'DriftScoreRepository (Checklist: Lossless Score Tree Persistence)',
@@ -256,4 +273,281 @@ void main() {
       });
     },
   );
+}
+
+const _songId = '3f2b8c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+
+/// Saving and reading the notes of a song.
+void notesTests(AppDatabase Function() database) {
+  group('notes of a song', () {
+    late AppDatabase db;
+    late FakeAccountSession session;
+    late DriftSongRepository songs;
+    late DriftScoreRepository notes;
+
+    setUp(() {
+      db = database();
+      session = FakeAccountSession()..signInAs('u1');
+      songs = DriftSongRepository(db, session: session);
+      notes = DriftScoreRepository(db, session: session);
+    });
+
+    Song song({String id = _songId, String root = 'C'}) => Song(
+      id: id,
+      title: 'Song',
+      artist: 'Artist',
+      key: 'C',
+      tempo: 100,
+      notes: 'private rehearsal notes',
+      sections: [
+        SongSection(
+          id: 'verse',
+          name: 'Verse',
+          chords: [ChordCell(root: root)],
+          orderIndex: 0,
+        ),
+      ],
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+    Future<Song> addSong({String id = _songId}) async =>
+        (await songs.saveSong(song(id: id))).getOrElse((f) => fail(f.message));
+
+    Future<Either<Failure, StoredNotes>> save(
+      Song of, {
+      NotesRevision? expected,
+      Map<String, Object?>? currentBasis,
+      Map<String, Object?>? writtenFor,
+      int tempo = 100,
+    }) => notes.saveNotes(
+      of.id,
+      of.toScore().copyWith(tempo: tempo),
+      expected: expected,
+      currentBasis: currentBasis ?? chordBasisOf(of),
+      writtenFor: writtenFor ?? chordBasisOf(of),
+    );
+
+    Future<StoredNotes?> read(String id) async =>
+        (await notes.getNotes(id)).getOrElse((f) => fail(f.message));
+
+    BackendErrorCode? code(Either<Failure, Object?> result) =>
+        result.getLeft().toNullable()?.errorCode;
+
+    Future<List<ScoreEntry>> rows() => db.select(db.scores).get();
+
+    Future<void> insertRow(
+      String id, {
+      required bool dirty,
+      int edited = 0,
+      String songId = _songId,
+    }) => db
+        .into(db.scores)
+        .insert(
+          ScoresCompanion.insert(
+            id: id,
+            songId: Value(songId),
+            title: id,
+            timeSignatureJson: '{"numerator":4,"denominator":4}',
+            keySignature: 'C',
+            tempo: 100,
+            sectionsJson: '[]',
+            updatedAt: DateTime(2026),
+            isDirty: Value(dirty),
+            editedAtMs: Value(edited),
+          ),
+        );
+
+    test('a first save uses an id made from the song id', () async {
+      final a = await addSong();
+      final saved = (await save(a)).getOrElse((f) => fail(f.message));
+
+      expect(saved.score.id, const Uuid().v5(Namespace.url.value, _songId));
+      expect(saved.score.metadata, {chordBasisKey: chordBasisOf(a)});
+      expect(fittedScore(a, saved.score), isNotNull);
+      expect((await read(a.id))!.revision, saved.revision);
+      final row = (await rows()).single;
+      expect(row.isDirty, isTrue);
+      expect(row.songId, _songId);
+      expect(row.metadataJson, isNot(contains('private')));
+    });
+
+    test('a song whose id is not a UUID yet', () async {
+      final a = await addSong(id: 'song_1');
+      final saved = (await save(a)).getOrElse((f) => fail(f.message));
+      expect(saved.score.id, 'score-song_1');
+    });
+
+    test('a later save keeps the row and what the sync knows of it', () async {
+      final a = await addSong();
+      await insertRow('online-id', dirty: false);
+      await db
+          .update(db.scores)
+          .write(const ScoresCompanion(remoteUpdatedAt: Value('stamp')));
+      final first = (await read(a.id))!;
+
+      final saved = (await save(
+        a,
+        expected: first.revision,
+        tempo: 120,
+      )).getOrElse((f) => fail(f.message));
+
+      expect(saved.score.id, 'online-id');
+      expect(saved.revision, isNot(first.revision));
+      expect((await rows()).single.remoteUpdatedAt, 'stamp');
+    });
+
+    test('notes written for other chords keep that basis', () async {
+      final a = await addSong();
+      final other = chordBasisOf(song(root: 'D'));
+      final saved = (await save(
+        a,
+        writtenFor: other,
+      )).getOrElse((f) => fail(f.message));
+      expect(saved.score.metadata, {chordBasisKey: other});
+      expect(fittedScore(a, saved.score), isNull);
+    });
+
+    test('a missing, deleted or foreign song: nothing is written', () async {
+      expect(code(await save(song())), BackendErrorCode.versionNotFound);
+
+      final a = await addSong();
+      await db
+          .update(db.songs)
+          .write(const SongsCompanion(remoteUpdatedAt: Value('stamp')));
+      await songs.deleteSong(a.id);
+      expect(code(await save(a)), BackendErrorCode.versionNotFound);
+
+      await db
+          .update(db.songs)
+          .write(const SongsCompanion(deletedAt: Value(null)));
+      session.signInAs('u2');
+      expect(code(await save(a)), BackendErrorCode.notOwner);
+
+      expect(await rows(), isEmpty);
+    });
+
+    test('notes changed since they were read: nothing is written', () async {
+      final a = await addSong();
+      final first = (await save(a)).getOrElse((f) => fail(f.message));
+      await save(a, expected: first.revision, tempo: 110);
+      final before = await rows();
+
+      expect(
+        code(await save(a, expected: first.revision, tempo: 130)),
+        BackendErrorCode.notesChanged,
+      );
+      // "I saw none", but there are notes now.
+      expect(code(await save(a, tempo: 130)), BackendErrorCode.notesChanged);
+      expect(await rows(), before);
+    });
+
+    test('of two saves that saw the same notes, one is refused', () async {
+      final a = await addSong();
+      final results = await Future.wait([
+        save(a, tempo: 110),
+        save(a, tempo: 130),
+      ]);
+      expect(results.map(code), [null, BackendErrorCode.notesChanged]);
+      expect((await rows()).single.tempo, 110);
+    });
+
+    test('other notes with the same edit time are not those read', () async {
+      final a = await addSong();
+      final first = (await save(a)).getOrElse((f) => fail(f.message));
+      await db
+          .update(db.scores)
+          .write(const ScoresCompanion(sectionsJson: Value('[]')));
+      expect(
+        code(await save(a, expected: first.revision)),
+        BackendErrorCode.notesChanged,
+      );
+    });
+
+    test('of two unsynced rows the one edited last is read', () async {
+      await addSong();
+      await insertRow('a-old', dirty: true, edited: 1);
+      await insertRow('z-new', dirty: true, edited: 2);
+      expect((await read(_songId))!.score.id, 'z-new');
+    });
+
+    test('chords changed since they were read: nothing is written', () async {
+      final a = await addSong();
+      await songs.saveSong(song(root: 'D'));
+      expect(code(await save(a)), BackendErrorCode.chordsChanged);
+      expect(await rows(), isEmpty);
+    });
+
+    test('of two rows the unsynced, then latest, one is read', () async {
+      await addSong();
+      await insertRow('b-clean-newest', dirty: false, edited: 9);
+      await insertRow('d-dirty-old', dirty: true, edited: 1);
+      await insertRow('c-dirty-new', dirty: true, edited: 2);
+      await insertRow('a-dirty-new', dirty: true, edited: 2);
+
+      expect((await read(_songId))!.score.id, 'a-dirty-new');
+      expect((await notes.watchNotes(_songId).first)!.score.id, 'a-dirty-new');
+      final bySong = await notes.getScoreBySongId(_songId);
+      expect(bySong.getOrElse((f) => fail(f.message))!.id, 'a-dirty-new');
+    });
+
+    test('unsynced notes of a song of another account are not read', () async {
+      await addSong();
+      await insertRow('theirs-dirty', dirty: true, edited: 9);
+      session.signInAs('u2');
+      // Also with the row of their song only as a cached version of u2.
+      await db
+          .update(db.songs)
+          .write(const SongsCompanion(accountId: Value('u2')));
+
+      expect(await read(_songId), isNull);
+      expect(await notes.watchNotes(_songId).first, isNull);
+      expect(
+        (await notes.getScoreBySongId(_songId)).getOrElse((f) => fail('$f')),
+        isNull,
+      );
+
+      await insertRow('synced', dirty: false);
+      expect((await read(_songId))!.score.id, 'synced');
+    });
+
+    test('a first save never takes the row of another song', () async {
+      final a = await addSong();
+      final taken = firstNotesId(a.id);
+      await insertRow(taken, dirty: true, songId: 'other');
+
+      final saved = (await save(a)).getOrElse((f) => fail(f.message));
+
+      expect(saved.score.id, isNot(taken));
+      expect((await rows()).map((r) => r.songId).toSet(), {'other', _songId});
+    });
+
+    test('watchNotes follows a save', () async {
+      final a = await addSong();
+      final seen = expectLater(
+        notes.watchNotes(a.id).map((n) => n?.score.tempo),
+        emitsThrough(111),
+      );
+      await save(a, tempo: 111);
+      await seen;
+    });
+
+    test('a renamed song is reached through its old id', () async {
+      final old = await addSong(id: 'song_1');
+      await migrateLegacySongIds(db, 'u1');
+      final newId = db.renamedSongIds['song_1']!;
+
+      final saved = (await save(old)).getOrElse((f) => fail(f.message));
+
+      expect((await rows()).single.songId, newId);
+      expect(saved.score.id, firstNotesId(newId));
+      expect((await read('song_1'))!.revision, saved.revision);
+      expect(
+        (await notes.watchNotes('song_1').first)!.score.id,
+        saved.score.id,
+      );
+      final bySong = await notes.getScoreBySongId('song_1');
+      expect(bySong.getOrElse((f) => fail(f.message))!.id, saved.score.id);
+    });
+  });
 }

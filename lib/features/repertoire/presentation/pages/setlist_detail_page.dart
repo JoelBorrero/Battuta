@@ -208,14 +208,7 @@ class _SetlistDetailPageState extends ConsumerState<SetlistDetailPage> {
           songId: song.id,
           orderIndex: 0,
         );
-        _write(
-          (notifier) => notifier.changeItems(
-            setlist.id,
-            (items) => items.any((i) => i.songId == song.id)
-                ? items
-                : [...items, newItem],
-          ),
-        );
+        _write((notifier) => notifier.addItem(setlist.id, newItem));
       },
     );
   }

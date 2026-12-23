@@ -9,6 +9,7 @@ import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart
 import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/features/score/domain/entities/time_signature.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +66,63 @@ void main() {
       await songs.saveSong(song('a'));
       expect((await songs.deleteSong('a')).isRight(), isTrue);
       expect(await db.select(db.songs).get(), isEmpty);
+    });
+  });
+
+  group('a song the first sync renamed', () {
+    late String newId;
+
+    setUp(() async {
+      session.signInAs('u1');
+      await songs.saveSong(song('song_1'));
+      await migrateLegacySongIds(db, 'u1');
+      newId = db.renamedSongIds['song_1']!;
+    });
+
+    test('is found, saved and deleted through its old id', () async {
+      final found = await songs.getSongById('song_1');
+      expect(found.getOrElse((f) => fail(f.message)).id, newId);
+
+      final saved = await songs.saveSong(song('song_1', title: 'Edited'));
+      expect(saved.getOrElse((f) => fail(f.message)).id, newId);
+      final only = (await db.select(db.songs).get()).single;
+      expect((only.id, only.title), (newId, 'Edited'));
+
+      expect((await songs.deleteSong('song_1')).isRight(), isTrue);
+      expect(await db.select(db.songs).get(), isEmpty);
+    });
+
+    test('leaves the old id free for another account', () async {
+      session.signInAs('u2');
+      expect((await songs.deleteSong('song_1')).isLeft(), isTrue);
+
+      final saved = await songs.saveSong(song('song_1', title: 'Theirs'));
+
+      expect(saved.getOrElse((f) => fail(f.message)).id, 'song_1');
+      expect((await row('song_1')).ownerId, 'u2');
+      final mine = await row(newId);
+      expect((mine.title, mine.ownerId), ('Song', 'u1'));
+    });
+
+    test('is not followed to a song that is gone', () async {
+      await songs.deleteSong(newId);
+      final saved = await songs.saveSong(song('song_1'));
+      expect(saved.getOrElse((f) => fail(f.message)).id, 'song_1');
+    });
+
+    test('a row stored under the old id comes first', () async {
+      await db
+          .into(db.songs)
+          .insert(
+            (await row(newId))
+                .toCompanion(true)
+                .copyWith(
+                  id: const Value('song_1'),
+                  title: const Value('Old id'),
+                ),
+          );
+      final found = await songs.getSongById('song_1');
+      expect(found.getOrElse((f) => fail(f.message)).title, 'Old id');
     });
   });
 

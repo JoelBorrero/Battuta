@@ -86,15 +86,20 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
     final service = ref.read(cloudSyncServiceProvider);
     state = state.copyWith(status: CloudSyncStatus.syncing, errorMessage: null);
 
+    final renames = ref.read(appDatabaseProvider).renamedSongIds;
+    final renamedBefore = renames.length;
     final result = await service.syncAll(teamId: teamId);
 
+    // Versions and setlists pulled from the backend appear in the lists, and
+    // renamed songs under their new id, however the sync ended.
+    if (renames.length > renamedBefore ||
+        result.isSuccess && result.pulledCount > 0) {
+      ref
+        ..invalidate(repertoireProvider)
+        ..invalidate(setlistsProvider);
+    }
+
     if (result.isSuccess) {
-      // Versions and setlists pulled from the backend appear in the lists.
-      if (result.pulledCount > 0) {
-        ref
-          ..invalidate(repertoireProvider)
-          ..invalidate(setlistsProvider);
-      }
       state = state.copyWith(
         status: CloudSyncStatus.success,
         lastSyncedAt: result.timestamp,

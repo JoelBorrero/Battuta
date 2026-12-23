@@ -172,6 +172,22 @@ class AppDatabase extends _$AppDatabase {
   @override
   int get schemaVersion => 5;
 
+  /// Song ids renamed since this database was opened, old to new (see
+  /// `migrateLegacySongIds`). Kept in memory only: just the screens open
+  /// during that rename still hold an old id.
+  final Map<String, String> renamedSongIds = {};
+
+  /// The id the song [id] is stored under now: [id] itself unless its row is
+  /// gone because it was renamed. Call it in the transaction of the read or
+  /// write that uses the answer, so that no rename comes in between.
+  Future<String> currentSongId(String id) async {
+    // The row first: this query waits for a running rename to end.
+    final row = await (select(
+      songs,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    return row != null ? id : renamedSongIds[id] ?? id;
+  }
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) => m.createAll(),

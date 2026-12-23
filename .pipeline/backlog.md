@@ -217,13 +217,15 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - **Owner question:** when chords change after notation was written, rebuild it, warn, or keep the notes of unchanged
   sections? Until decided, never replace stored notes that no longer fit without asking (Transpose & save changes every
   chord).
-- The first sync renames local song ids, and the list keeps the old id if that sync ends offline. `saveScore` then succeeds
-  for a song that no longer exists. Save in one transaction that requires the song row, and reload the list after renames.
 - An open editor can hold old notation while a sync pulls newer notes; saving would win everywhere. Watch the row and ask.
 - On a new device "no notation" may mean "not downloaded yet"; a first save must not beat the backend's score.
-- One song can end up with two score rows, and `getScoreBySongId` then throws. Pick one row.
 - Compare chord lengths too when deciding whether notes still fit, and decide what a transposed preview exports.
 - Then bring Save back, remove the notice, and use stored notation in Song detail, PDF and MIDI.
+- Offline fork: if copying the notes fails, the copy is made without them and says nothing
+  (`song_sharing_repository_impl.dart:174-178`).
+- From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
+- From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
+- From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
 
 ## From 026: Live session fixes
 - **Device check pending:** real Bonjour / Android NSD; on iOS, start from Setlist detail, lock for a minute, unlock, and

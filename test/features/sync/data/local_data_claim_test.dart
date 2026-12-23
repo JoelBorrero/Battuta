@@ -1,12 +1,28 @@
 import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../support/fake_account_session.dart';
+
 const _uuid = '3f2b8c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+
+/// Runs [onCommit] in place of the commit, which it may send or not.
+class _Commits extends QueryInterceptor {
+  Future<void> Function(Future<void> Function() send)? onCommit;
+
+  @override
+  Future<void> commitTransaction(TransactionExecutor inner) {
+    final hook = onCommit;
+    onCommit = null;
+    Future<void> send() => super.commitTransaction(inner);
+    return hook == null ? send() : hook(send);
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -48,6 +64,73 @@ void main() {
           accountId: Value(account),
         ),
       );
+
+  group('renamed song ids', () {
+    test('are kept for the screens that still hold the old one', () async {
+      await song('song_1', account: 'u1', owner: 'u1');
+      await migrateLegacySongIds(db, 'u1');
+
+      final newId = (await db.select(db.songs).getSingle()).id;
+      expect(db.renamedSongIds, {'song_1': newId});
+      expect(await db.currentSongId('song_1'), newId);
+      expect(await db.currentSongId('other'), 'other');
+    });
+
+    test('a rename that fails keeps none', () async {
+      await song('song_1', account: 'u1', owner: 'u1');
+      await setlist('list_a', 'not json: song_1', account: 'u1');
+
+      await expectLater(migrateLegacySongIds(db, 'u1'), throwsFormatException);
+
+      expect(db.renamedSongIds, isEmpty);
+      expect((await db.select(db.songs).getSingle()).id, 'song_1');
+    });
+
+    group('around the commit', () {
+      late _Commits commits;
+
+      setUp(() async {
+        await db.close();
+        commits = _Commits();
+        db = AppDatabase(NativeDatabase.memory().interceptWith(commits));
+        await song('song_1', account: 'u1', owner: 'u1');
+      });
+
+      test('the ids are there as soon as it is done', () async {
+        var known = 0;
+        commits.onCommit = (send) async {
+          await send();
+          known = db.renamedSongIds.length;
+        };
+        await migrateLegacySongIds(db, 'u1');
+        expect(known, 1);
+      });
+
+      test('a commit that fails keeps none', () async {
+        commits.onCommit = (_) async => throw StateError('disk full');
+        await expectLater(migrateLegacySongIds(db, 'u1'), throwsStateError);
+        expect(db.renamedSongIds, isEmpty);
+      });
+    });
+
+    test('a save made while the rename runs reaches the new id', () async {
+      await song('song_1', account: 'u1', owner: 'u1');
+      final repository = DriftSongRepository(
+        db,
+        session: FakeAccountSession()..signInAs('u1'),
+      );
+      final held = (await repository.getSongById('song_1'))
+          .getOrElse((f) => fail(f.message));
+
+      final renaming = migrateLegacySongIds(db, 'u1');
+      final saving = repository.saveSong(held.copyWith(title: 'Edited'));
+      await renaming;
+      await saving;
+
+      final only = (await db.select(db.songs).get()).single;
+      expect((only.id, only.title), (db.renamedSongIds['song_1'], 'Edited'));
+    });
+  });
 
   group('claimLocalData', () {
     test(

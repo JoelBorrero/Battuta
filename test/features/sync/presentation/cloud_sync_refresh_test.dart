@@ -1,15 +1,27 @@
 import 'dart:async';
 
+import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/database/database_providers.dart';
+import 'package:battuta/features/repertoire/data/repositories/drift_setlist_repository.dart';
+import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_setlist_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
+import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
+import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_notes.dart';
+import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/score/data/repositories/drift_score_repository.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:battuta/features/sync/domain/models/cloud_sync_result.dart';
 import 'package:battuta/features/sync/domain/services/cloud_sync_service.dart';
 import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../support/fake_account_session.dart';
 
 class _Service implements CloudSyncService {
   _Service(this.result);
@@ -32,8 +44,140 @@ class _Service implements CloudSyncService {
   Future<CloudSyncResult> pullRemoteChanges({String? teamId}) async => result;
 }
 
+/// Claims and renames the local songs for real, then loses the connection.
+class _ClaimingService extends _Service {
+  _ClaimingService(this.db) : super(CloudSyncResult.offline());
+
+  final AppDatabase db;
+
+  @override
+  Future<CloudSyncResult> syncAll({String? teamId}) async {
+    await claimLocalData(db, 'u1');
+    await migrateLegacySongIds(db, 'u1');
+    return result;
+  }
+}
+
+void renameThenOffline() {
+  test('a sync that renamed songs and went offline reloads them', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final session = FakeAccountSession();
+    final songs = DriftSongRepository(db, session: session);
+    final setlists = DriftSetlistRepository(db, session: session);
+    final notes = DriftScoreRepository(db, session: session);
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        songRepositoryProvider.overrideWithValue(songs),
+        setlistRepositoryProvider.overrideWithValue(setlists),
+        cloudSyncServiceProvider.overrideWithValue(_ClaimingService(db)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final old = Song(
+      id: 'song_1',
+      title: 'Held by an open page',
+      artist: 'A',
+      key: 'G',
+      tempo: 80,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    await songs.saveSong(old);
+    await setlists.saveSetlist(
+      Setlist(
+        id: 'list_1',
+        title: 'Set',
+        items: const [SetlistItem(id: 'item', songId: 'song_1', orderIndex: 0)],
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    );
+    container
+      ..listen(repertoireProvider, (_, _) {})
+      ..listen(setlistsProvider, (_, _) {});
+    await container.read(repertoireProvider.future);
+    await container.read(setlistsProvider.future);
+
+    session.signInAs('u1');
+    final result = await container
+        .read(cloudSyncProvider.notifier)
+        .triggerSync();
+    expect(result.isOffline, isTrue);
+
+    final newId = (await db.select(db.songs).getSingle()).id;
+    expect(newId, isNot('song_1'));
+    final listed = await container.read(repertoireProvider.future);
+    expect(listed.single.id, newId);
+    final sets = await container.read(setlistsProvider.future);
+    expect(sets.single.items.single.songId, newId);
+
+    // The open page saves the song and its notes under the old id.
+    final notifier = container.read(repertoireProvider.notifier);
+    expect(await notifier.updateSong(old.copyWith(tempo: 90)), isNull);
+    final saved = await notes.saveNotes(
+      'song_1',
+      old.toScore(),
+      expected: null,
+      currentBasis: chordBasisOf(old),
+      writtenFor: chordBasisOf(old),
+    );
+    expect(saved.isRight(), isTrue);
+
+    final row = (await db.select(db.songs).get()).single;
+    expect((row.id, row.tempo), (newId, 90));
+    expect((await db.select(db.scores).get()).single.songId, newId);
+
+    expect(await notifier.deleteSong('song_1'), isNull);
+    expect(await container.read(repertoireProvider.future), isEmpty);
+  });
+}
+
+void importDuringRename() {
+  test('an import while the list still has the old id lists it once', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final session = FakeAccountSession()..signInAs('u1');
+    final songs = DriftSongRepository(db, session: session);
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        songRepositoryProvider.overrideWithValue(songs),
+      ],
+    );
+    addTearDown(container.dispose);
+    final old = Song(
+      id: 'song_1',
+      title: 'Song',
+      artist: 'A',
+      key: 'G',
+      tempo: 80,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    await songs.saveSong(old);
+    container.listen(repertoireProvider, (_, _) {});
+    await container.read(repertoireProvider.future);
+
+    await migrateLegacySongIds(db, 'u1');
+    // The import asked about the stored song, so it writes under its new id.
+    await container.read(repertoireProvider.notifier).importSongs([
+      old.copyWith(id: db.renamedSongIds['song_1']!, tempo: 90),
+    ]);
+
+    final listed = await container.read(repertoireProvider.future);
+    expect(listed.map((s) => (s.id, s.tempo)), [
+      (db.renamedSongIds['song_1'], 90),
+    ]);
+  });
+}
+
 /// Versions and setlists pulled by a sync reach the lists without a restart.
 void main() {
+  importDuringRename();
+  renameThenOffline();
   joinsInFlightSync();
   Song song(String id) => Song(
     id: id,

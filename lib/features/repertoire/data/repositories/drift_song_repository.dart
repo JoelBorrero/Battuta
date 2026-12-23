@@ -81,10 +81,12 @@ class DriftSongRepository implements SongRepository {
   Future<Either<Failure, Song>> getSongById(String id) async {
     try {
       final account = _account;
-      final row =
-          await (db.select(db.songs)
-                ..where((t) => t.id.equals(id) & _visible(t, account)))
-              .getSingleOrNull();
+      final row = await db.transaction(() async {
+        final current = await db.currentSongId(id);
+        return (db.select(db.songs)
+              ..where((t) => t.id.equals(current) & _visible(t, account)))
+            .getSingleOrNull();
+      });
       if (row == null) {
         return Left(
           CacheFailure(
@@ -108,90 +110,103 @@ class DriftSongRepository implements SongRepository {
   Future<Either<Failure, Song>> saveSong(Song song) async {
     try {
       final account = _account;
-      final existing = await (db.select(
-        db.songs,
-      )..where((t) => t.id.equals(song.id))).getSingleOrNull();
-      if (existing != null && _foreign(existing, account)) {
-        return Left(_notOwner(song.id));
-      }
+      return await db.transaction(() async {
+        Future<SongEntry?> stored(String id) => (db.select(
+          db.songs,
+        )..where((t) => t.id.equals(id))).getSingleOrNull();
 
-      final localOnly = song.id.startsWith(localOnlyIdPrefix);
-      // Identity and sharing belong to the version, not to what an editor
-      // rebuilt from a form: an existing row keeps them (sharing changes go
-      // through [updateSharing]).
-      final ownerId = existing != null
-          ? existing.ownerId
-          : (localOnly ? null : account);
-      final accountId = existing != null
-          ? existing.accountId
-          : (localOnly ? null : account);
-      final songWorkId = existing?.songWorkId ?? song.songWorkId;
-      final forkedFrom = existing != null
-          ? existing.forkedFromVersionId
-          : song.forkedFromVersionId;
-      final label = existing?.label ?? song.label;
-      final visibility = existing?.visibility ?? song.visibility.name;
-      final shared =
-          existing?.sharedOrganizationIdsJson ??
-          jsonEncode(song.sharedOrganizationIds);
-      final creator = existing != null
-          ? existing.songCreatorId
-          : song.songCreatorId;
-      // Title and artist belong to the song, not to this version: only the
-      // creator of the song changes them (a sync would revert anything else).
-      final titleLocked =
-          existing != null &&
-          !songFromRow(existing).canEditTitleBy(account);
-      final title = titleLocked ? existing.title : song.title;
-      final artist = titleLocked ? existing.artist : song.artist;
+        var id = await db.currentSongId(song.id);
+        var existing = await stored(id);
+        // A rename is followed only to a song of this account: to anyone else
+        // the old id is free.
+        if (id != song.id &&
+            (existing == null || _foreign(existing, account))) {
+          id = song.id;
+          existing = null;
+        }
+        if (existing != null && _foreign(existing, account)) {
+          return Left(_notOwner(id));
+        }
 
-      final companion = SongsCompanion(
-        id: Value(song.id),
-        title: Value(title),
-        artist: Value(artist),
-        key: Value(song.key),
-        tempo: Value(song.tempo),
-        timeSignatureBeats: Value(song.timeSignature.$1),
-        timeSignatureBeatValue: Value(song.timeSignature.$2),
-        sectionsJson: Value(
-          jsonEncode(song.sections.map((s) => s.toJson()).toList()),
-        ),
-        tagsJson: Value(jsonEncode(song.tags)),
-        coverImagePath: Value(song.coverImagePath),
-        notes: Value(song.notes),
-        createdAt: Value(song.createdAt),
-        updatedAt: Value(song.updatedAt),
-        songWorkId: Value(songWorkId),
-        ownerId: Value(ownerId),
-        label: Value(label),
-        visibility: Value(visibility),
-        forkedFromVersionId: Value(forkedFrom),
-        sharedOrganizationIdsJson: Value(shared),
-        // Owned rows are pushed by the next sync; local-mode rows are claimed
-        // (and marked dirty) when an account signs in.
-        isDirty: Value(ownerId != null),
-        deletedAt: const Value(null),
-        remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
-        accountId: Value(accountId),
-        editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
-        sharingDirty: Value(existing?.sharingDirty ?? false),
-        songCreatorId: Value(creator),
-      );
+        final localOnly = id.startsWith(localOnlyIdPrefix);
+        // Identity and sharing belong to the version, not to what an editor
+        // rebuilt from a form: an existing row keeps them (sharing changes go
+        // through [updateSharing]).
+        final ownerId = existing != null
+            ? existing.ownerId
+            : (localOnly ? null : account);
+        final accountId = existing != null
+            ? existing.accountId
+            : (localOnly ? null : account);
+        final songWorkId = existing?.songWorkId ?? song.songWorkId;
+        final forkedFrom = existing != null
+            ? existing.forkedFromVersionId
+            : song.forkedFromVersionId;
+        final label = existing?.label ?? song.label;
+        final visibility = existing?.visibility ?? song.visibility.name;
+        final shared =
+            existing?.sharedOrganizationIdsJson ??
+            jsonEncode(song.sharedOrganizationIds);
+        final creator = existing != null
+            ? existing.songCreatorId
+            : song.songCreatorId;
+        // Title and artist belong to the song, not to this version: only the
+        // creator of the song changes them (a sync would revert anything else).
+        final titleLocked =
+            existing != null &&
+            !songFromRow(existing).canEditTitleBy(account);
+        final title = titleLocked ? existing.title : song.title;
+        final artist = titleLocked ? existing.artist : song.artist;
 
-      await db.into(db.songs).insertOnConflictUpdate(companion);
-      return Right(
-        song.copyWith(
-          title: title,
-          artist: artist,
-          songCreatorId: creator,
-          songWorkId: songWorkId,
-          ownerId: ownerId,
-          label: label,
-          visibility: SongVisibility.parse(visibility),
-          forkedFromVersionId: forkedFrom,
-          sharedOrganizationIds: decodeStringList(shared),
-        ),
-      );
+        final companion = SongsCompanion(
+          id: Value(id),
+          title: Value(title),
+          artist: Value(artist),
+          key: Value(song.key),
+          tempo: Value(song.tempo),
+          timeSignatureBeats: Value(song.timeSignature.$1),
+          timeSignatureBeatValue: Value(song.timeSignature.$2),
+          sectionsJson: Value(
+            jsonEncode(song.sections.map((s) => s.toJson()).toList()),
+          ),
+          tagsJson: Value(jsonEncode(song.tags)),
+          coverImagePath: Value(song.coverImagePath),
+          notes: Value(song.notes),
+          createdAt: Value(song.createdAt),
+          updatedAt: Value(song.updatedAt),
+          songWorkId: Value(songWorkId),
+          ownerId: Value(ownerId),
+          label: Value(label),
+          visibility: Value(visibility),
+          forkedFromVersionId: Value(forkedFrom),
+          sharedOrganizationIdsJson: Value(shared),
+          // Owned rows are pushed by the next sync; local-mode rows are claimed
+          // (and marked dirty) when an account signs in.
+          isDirty: Value(ownerId != null),
+          deletedAt: const Value(null),
+          remoteUpdatedAt: Value(existing?.remoteUpdatedAt),
+          accountId: Value(accountId),
+          editedAtMs: Value(SyncPolicy.nextEditMs(existing?.editedAtMs)),
+          sharingDirty: Value(existing?.sharingDirty ?? false),
+          songCreatorId: Value(creator),
+        );
+
+        await db.into(db.songs).insertOnConflictUpdate(companion);
+        return Right(
+          song.copyWith(
+            id: id,
+            title: title,
+            artist: artist,
+            songCreatorId: creator,
+            songWorkId: songWorkId,
+            ownerId: ownerId,
+            label: label,
+            visibility: SongVisibility.parse(visibility),
+            forkedFromVersionId: forkedFrom,
+            sharedOrganizationIds: decodeStringList(shared),
+          ),
+        );
+      });
     } catch (e, st) {
       return Left(
         CacheFailure(
@@ -310,29 +325,34 @@ class DriftSongRepository implements SongRepository {
   Future<Either<Failure, void>> deleteSong(String id) async {
     try {
       final account = _account;
-      final row =
-          await (db.select(db.songs)
-                ..where((t) => t.id.equals(id) & _visible(t, account)))
-              .getSingleOrNull();
-      if (row == null) {
-        return Left(CacheFailure(message: 'Song with ID "$id" not found.'));
-      }
-      if (_foreign(row, account)) return Left(_notOwner(id));
+      return await db.transaction(() async {
+        final current = await db.currentSongId(id);
+        final row =
+            await (db.select(db.songs)
+                  ..where((t) => t.id.equals(current) & _visible(t, account)))
+                .getSingleOrNull();
+        if (row == null) {
+          return Left(CacheFailure(message: 'Song with ID "$id" not found.'));
+        }
+        if (_foreign(row, account)) return Left(_notOwner(id));
 
-      if (row.remoteUpdatedAt == null) {
-        // Never reached the backend: nothing to tell it.
-        await (db.delete(db.songs)..where((t) => t.id.equals(id))).go();
-      } else {
-        // Keep a tombstone until the delete has been pushed.
-        await (db.update(db.songs)..where((t) => t.id.equals(id))).write(
-          SongsCompanion(
-            deletedAt: Value(DateTime.now()),
-            isDirty: const Value(true),
-            editedAtMs: Value(SyncPolicy.nextEditMs(row.editedAtMs)),
-          ),
-        );
-      }
-      return const Right(null);
+        if (row.remoteUpdatedAt == null) {
+          // Never reached the backend: nothing to tell it.
+          await (db.delete(db.songs)..where((t) => t.id.equals(current))).go();
+        } else {
+          // Keep a tombstone until the delete has been pushed.
+          final update = db.update(db.songs)
+            ..where((t) => t.id.equals(current));
+          await update.write(
+            SongsCompanion(
+              deletedAt: Value(DateTime.now()),
+              isDirty: const Value(true),
+              editedAtMs: Value(SyncPolicy.nextEditMs(row.editedAtMs)),
+            ),
+          );
+        }
+        return const Right(null);
+      });
     } catch (e, st) {
       return Left(
         CacheFailure(

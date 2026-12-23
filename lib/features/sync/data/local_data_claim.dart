@@ -77,13 +77,15 @@ Future<ClaimResult> claimLocalData(AppDatabase db, String accountId) {
 /// backend (`song_1700000000000`) with UUIDs, and follows the change in the
 /// scores and setlist entries that point to them.
 ///
-/// Returns how many songs were renamed.
+/// Returns how many songs were renamed, and notes each one in
+/// [AppDatabase.renamedSongIds].
 Future<int> migrateLegacySongIds(
   AppDatabase db,
   String accountId, {
   Uuid uuid = const Uuid(),
-}) {
-  return db.transaction(() async {
+}) async {
+  final renames = <String, String>{};
+  Future<int> rename() async {
     final rows =
         await (db.select(db.songs)..where(
               (t) =>
@@ -92,11 +94,11 @@ Future<int> migrateLegacySongIds(
                   t.remoteUpdatedAt.isNull(),
             ))
             .get();
-    final renames = <String, String>{
+    renames.addAll({
       for (final row in rows)
         if (!SyncPolicy.isUuid(row.id) && SyncPolicy.isClaimable(row.id))
           row.id: uuid.v4(),
-    };
+    });
     if (renames.isEmpty) return 0;
 
     for (final row in rows.where((r) => renames.containsKey(r.id))) {
@@ -135,8 +137,18 @@ Future<int> migrateLegacySongIds(
         ),
       );
     }
+    // Filled before the commit: whatever waited for this transaction may run
+    // before the code after it.
+    db.renamedSongIds.addAll(renames);
     return renames.length;
-  });
+  }
+
+  try {
+    return await db.transaction(rename);
+  } catch (_) {
+    renames.keys.forEach(db.renamedSongIds.remove);
+    rethrow;
+  }
 }
 
 /// A setlist ready to be pushed: UUID ids for the setlist (only while it never

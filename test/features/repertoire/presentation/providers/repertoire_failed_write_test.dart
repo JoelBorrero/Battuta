@@ -106,7 +106,133 @@ class _GoneSongs extends InMemorySongRepository {
       const Left(CacheFailure(message: 'not found'));
 }
 
+/// Stores the song [from] under the id [to], as after the first sync.
+class _RenamingSongs extends InMemorySongRepository {
+  _RenamingSongs({required this.from, required this.to, super.initialSongs});
+
+  final String from;
+  final String to;
+  bool renamed = false;
+  bool refuse = false;
+
+  Future<void> rename() async {
+    final old = (await super.getSongById(from)).getOrElse((f) => throw f);
+    await super.deleteSong(from);
+    await super.saveSong(old.copyWith(id: to));
+    renamed = true;
+  }
+
+  String _current(String id) => renamed && id == from ? to : id;
+
+  @override
+  Future<Either<Failure, Song>> getSongById(String id) =>
+      super.getSongById(_current(id));
+
+  @override
+  Future<Either<Failure, Song>> saveSong(Song song) async => refuse
+      ? Left(BackendErrorCode.notOwner.failure())
+      : super.saveSong(song.copyWith(id: _current(song.id)));
+
+  /// Set to make the next delete wait, then be refused.
+  Completer<void>? holdDelete;
+
+  @override
+  Future<Either<Failure, void>> deleteSong(String id) async {
+    if (holdDelete case final hold?) {
+      await hold.future;
+      return Left(BackendErrorCode.notOwner.failure());
+    }
+    return refuse
+        ? Left(BackendErrorCode.notOwner.failure())
+        : super.deleteSong(_current(id));
+  }
+}
+
+/// A screen still holds the old id of a renamed song. Its writes are made with
+/// the list not reloaded yet (`listed` old) and reloaded (`listed` new).
+void renamedSongTests() {
+  for (final reloaded in [false, true]) {
+    group('a renamed song, list ${reloaded ? 'reloaded' : 'not reloaded'}', () {
+      late _RenamingSongs songs;
+      late ProviderContainer container;
+
+      setUp(() async {
+        songs = _RenamingSongs(
+          from: 'old',
+          to: 'new',
+          initialSongs: [song('old')],
+        );
+        container = await _loaded(songs);
+        await songs.rename();
+        if (reloaded) {
+          container.invalidate(repertoireProvider);
+          await container.read(repertoireProvider.future);
+        }
+      });
+
+      Future<List<String>> listed() async {
+        await container.read(repertoireProvider.future);
+        return _keys(container);
+      }
+
+      Repertoire notifier() => container.read(repertoireProvider.notifier);
+
+      test('a save lists it under its new id', () async {
+        expect(await notifier().updateSong(song('old', key: 'A')), isNull);
+        expect(await listed(), ['new:A']);
+      });
+
+      test('an import lists it once', () async {
+        await notifier().importSongs([song('old', key: 'A')]);
+        expect(await listed(), ['new:A']);
+      });
+
+      test('a delete takes it off the list', () async {
+        expect(await notifier().deleteSong('old'), isNull);
+        expect(await listed(), isEmpty);
+      });
+
+      test('a refused save lists what is stored', () async {
+        songs.refuse = true;
+        expect(await notifier().updateSong(song('old', key: 'A')), isNotNull);
+        expect(await listed(), ['new:G']);
+      });
+
+      test('a refused delete lists what is stored', () async {
+        songs.refuse = true;
+        expect(await notifier().deleteSong('old'), isNotNull);
+        expect(await listed(), ['new:G']);
+      });
+    });
+  }
+}
+
 void main() {
+  test(
+    'a delete refused after the list was reloaded lists the song once',
+    () async {
+      final songs = _RenamingSongs(
+        from: 'old',
+        to: 'new',
+        initialSongs: [song('old')],
+      );
+      final container = await _loaded(songs);
+      await songs.rename();
+      final hold = songs.holdDelete = Completer<void>();
+
+      final deleting = container
+          .read(repertoireProvider.notifier)
+          .deleteSong('old');
+      container.invalidate(repertoireProvider);
+      await container.read(repertoireProvider.future);
+      hold.complete();
+
+      expect(await deleting, isNotNull);
+      await container.read(repertoireProvider.future);
+      expect(_keys(container), ['new:G']);
+    },
+  );
+  renamedSongTests();
   test('a refused write keeps the list and hands the failure back', () async {
     final container = ProviderContainer(
       overrides: [

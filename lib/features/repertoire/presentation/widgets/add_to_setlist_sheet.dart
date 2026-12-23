@@ -56,11 +56,7 @@ class AddToSetlistSheet extends ConsumerWidget {
     );
     navigator.pop();
     try {
-      await notifier.changeItems(
-        setlist.id,
-        (items) =>
-            items.any((i) => i.songId == song.id) ? items : [...items, item],
-      );
+      await notifier.addItem(setlist.id, item);
       container.invalidate(setlistByIdProvider(setlist.id));
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.addedToSetlist(setlist.title))),

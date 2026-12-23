@@ -1,11 +1,97 @@
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_setlist_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
+import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// A setlist written by a screen that still holds the id a song had before the
+/// first sync renamed it.
+void renamedSongTests() {
+  group('a song the first sync renamed', () {
+    late AppDatabase db;
+    late ProviderContainer container;
+
+    SetlistItem item(String id, String songId) =>
+        SetlistItem(id: id, songId: songId, orderIndex: 0);
+
+    Setlist setlist(List<SetlistItem> items) => Setlist(
+      id: 'list',
+      title: 'Set',
+      items: items,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+    setUp(() {
+      db = AppDatabase(NativeDatabase.memory());
+      db.renamedSongIds['song_1'] = 'new-id';
+      container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          setlistRepositoryProvider.overrideWithValue(
+            DriftSetlistRepository(db),
+          ),
+        ],
+      );
+    });
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+
+    SetlistsNotifier notifier() => container.read(setlistsProvider.notifier);
+
+    Future<List<String>> songIds() async {
+      final stored = await DriftSetlistRepository(db).getSetlistById('list');
+      return [
+        for (final i in stored.getOrElse((f) => fail(f.message)).items)
+          i.songId,
+      ];
+    }
+
+    test('is stored under its new id, other entries as they are', () async {
+      final saved = await DriftSetlistRepository(db)
+          .saveSetlist(setlist([item('a', 'song_1'), item('b', 'not-here')]));
+
+      expect(
+        saved.getOrElse((f) => fail(f.message)).items.map((i) => i.songId),
+        ['new-id', 'not-here'],
+      );
+      expect(await songIds(), ['new-id', 'not-here']);
+    });
+
+    test('is not added again through its old id', () async {
+      await notifier().createSetlist(setlist([item('a', 'new-id')]));
+
+      await notifier().addItem('list', item('b', 'song_1'));
+      expect(await songIds(), ['new-id']);
+
+      await notifier().addItem('list', item('c', 'other'));
+      await notifier().addItem('list', item('d', 'other'));
+      expect(await songIds(), ['new-id', 'other']);
+    });
+
+    test('an entry put back under its old id is never dropped', () async {
+      await notifier().createSetlist(setlist([item('a', 'new-id')]));
+
+      // What Undo does with the entry it took out before the rename.
+      await notifier().changeItems(
+        'list',
+        (items) => [...items, item('b', 'song_1')],
+      );
+
+      expect(await songIds(), ['new-id', 'new-id']);
+    });
+  });
+}
+
 void main() {
+  renamedSongTests();
+
   late AppDatabase db;
   late DriftSetlistRepository repository;
 

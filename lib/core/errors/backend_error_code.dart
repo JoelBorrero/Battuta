@@ -69,6 +69,12 @@ enum BackendErrorCode {
   notOwner('not_owner', BackendErrorKind.permission),
   notSignedIn('not_signed_in', BackendErrorKind.permission),
 
+  /// The stored notes are not the ones the caller read.
+  notesChanged('notes_changed', BackendErrorKind.other),
+
+  /// The chords of the song are not the ones the caller read.
+  chordsChanged('chords_changed', BackendErrorKind.other),
+
   /// Storage refused an upload for its size (HTTP 413).
   imageTooLarge('image_too_large', BackendErrorKind.input),
   unknown('unknown', BackendErrorKind.other);
@@ -89,6 +95,8 @@ enum BackendErrorCode {
             c != notOwner &&
             c != notSignedIn &&
             c != imageTooLarge &&
+            c != notesChanged &&
+            c != chordsChanged &&
             c != unknown,
       )
       .toList(growable: false);
