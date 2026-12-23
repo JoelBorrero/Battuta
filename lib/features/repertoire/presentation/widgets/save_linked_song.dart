@@ -91,8 +91,14 @@ Future<LinkedSave> saveLinkedSong(
 
 /// Whether [context] is still on screen and nothing was opened over it, so it
 /// is safe to navigate from it.
-bool isRouteCurrent(BuildContext context) =>
-    context.mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+bool isRouteCurrent(BuildContext context) {
+  if (!context.mounted) return false;
+  final route = ModalRoute.of(context);
+  if (route == null) return true;
+  // A dialog on the root navigator covers the route that holds this one's
+  // navigator, not this one.
+  return route.isCurrent && isRouteCurrent(route.navigator!.context);
+}
 
 /// The failed save of a scan, with a way to try the same scan again.
 void showSaveFailure(
@@ -105,6 +111,9 @@ void showSaveFailure(
     SnackBar(
       content: Text(message),
       showCloseIcon: true,
+      // With an action it would stay, and hold back every later message.
+      persist: false,
+      duration: const Duration(seconds: 30),
       action: SnackBarAction(label: l10n?.retry ?? 'Retry', onPressed: retry),
     ),
   );

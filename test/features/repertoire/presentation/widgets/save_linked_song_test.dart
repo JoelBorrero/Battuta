@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -6,6 +7,8 @@ import 'package:battuta/features/repertoire/presentation/pages/repertoire_page.d
 import 'package:battuta/features/repertoire/presentation/widgets/song_import_modal.dart';
 import 'package:battuta/features/scanner/presentation/pages/scanner_page.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
+import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
+import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +40,19 @@ Future<void> _openRepertoireScan(WidgetTester tester) async {
   await tester.tap(find.text('Scan with Gemini AI (OMR)'));
   await tester.pumpAndSettle();
 }
+
+/// Lets a pending save go on. Spinners never settle, so it pumps by time.
+Future<void> _pumpFrames(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+const _backup = '''
+[
+ {"id":"a","title":"First","artist":"X","key":"C","tempo":80,
+  "createdAt":"2026-01-01T00:00:00.000","updatedAt":"2026-01-01T00:00:00.000"}
+]''';
 
 /// What the user does to the scanned song afterwards.
 Future<Song> _editStored(SaveApp app) async {
@@ -426,6 +442,409 @@ void main() {
       expect(find.textContaining('Added'), findsNothing);
       expect(find.textContaining('detail'), findsNothing);
     });
+
+    testWidgets('its Retry leaves by itself and the scan is still offered', (
+      tester,
+    ) async {
+      final app = SaveApp();
+      app.songs.refuse = (_) => true;
+      await app.pump(tester, home: const RepertoirePage());
+      await _openRepertoireScan(tester);
+      await app.container
+          .read(scanControllerProvider.notifier)
+          .captureFromCamera();
+      await tester.pumpAndSettle();
+      await analyzeScan(tester);
+      await tapOpenInRepertoire(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(find.byType(RepertoirePage)))
+          .showSnackBar(const SnackBar(content: Text('a later message')));
+
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text(_notOwner), findsNothing);
+      expect(find.text('a later message'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await _openRepertoireScan(tester);
+      expect(find.byKey(_openButton), findsOneWidget);
+    });
+  });
+
+  group('a save that ends under a second scan', () {
+    Future<void> finishSave(WidgetTester tester, SaveApp app) async {
+      // The second scan has its picture and waits to be analyzed.
+      expect(find.byType(ScanFlowModal), findsOneWidget);
+      app.songs.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect((await app.songs.stored).single.id, 'scan-1');
+      expect(find.byType(ScanFlowModal), findsOneWidget);
+      expect(find.textContaining('detail', skipOffstage: false), findsNothing);
+      // Over the page and over the dialog, which has a scaffold of its own.
+      expect(find.text('Added "Way Maker" to Repertoire!'), findsWidgets);
+    }
+
+    testWidgets('from the scanner page stays behind it', (tester) async {
+      final app = SaveApp();
+      app.songs.gate = Completer();
+      await app.pump(tester, home: const ScannerPage());
+      await _scanFromScannerPage(tester);
+      await tapOpenInRepertoire(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('open_camera_button')));
+      await tester.pumpAndSettle();
+
+      await finishSave(tester, app);
+      expect(find.byType(ScannerPage, skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('from the repertoire page stays behind it', (tester) async {
+      final app = SaveApp();
+      app.songs.gate = Completer();
+      await app.pump(tester, home: const RepertoirePage());
+      await _openRepertoireScan(tester);
+      await app.container
+          .read(scanControllerProvider.notifier)
+          .captureFromCamera();
+      await tester.pumpAndSettle();
+      await analyzeScan(tester);
+      await tapOpenInRepertoire(tester);
+      await tester.pumpAndSettle();
+      // The progress message covers the add button; the menu scans too.
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan sheet music'));
+      await tester.pumpAndSettle();
+      await app.container
+          .read(scanControllerProvider.notifier)
+          .captureFromCamera();
+      await tester.pumpAndSettle();
+
+      await finishSave(tester, app);
+      expect(app.router.canPop(), isTrue, reason: 'only the dialog is open');
+      expect(find.byType(RepertoirePage, skipOffstage: false), findsOneWidget);
+    });
+  });
+
+  group('an import window left under a dialog', () {
+    const urlTab = '''
+| ARTISTA: Coalo Zamorano
+| CANCION: POR QUIEN ERES TU
+
+VERSO:
+G          Am
+Por quien eres Tu
+''';
+    const twoSongs = '''
+[
+ {"id":"a","title":"First","artist":"X","key":"C","tempo":80,
+  "createdAt":"2026-01-01T00:00:00.000","updatedAt":"2026-01-01T00:00:00.000"},
+ {"id":"b","title":"Second","artist":"X","key":"C","tempo":80,
+  "createdAt":"2026-01-01T00:00:00.000","updatedAt":"2026-01-01T00:00:00.000"}
+]''';
+    final textField = find.byKey(const ValueKey('song_import_text_field'));
+    final urlSave = find.byKey(const ValueKey('save_url_song_btn'));
+    final camera = find.byKey(const ValueKey('gemini_scan_camera_btn'));
+    final scanRetry = find.byKey(const ValueKey('retry_scan_save_btn'));
+
+    bool isEnabled(WidgetTester tester, Finder button) =>
+        tester.widget<ButtonStyleButton>(button).onPressed != null;
+
+    Finder importButton() => find.byType(FilledButton).last;
+
+    String typed(WidgetTester tester) => tester
+        .widget<EditableText>(
+          find.descendant(of: textField, matching: find.byType(EditableText)),
+        )
+        .controller
+        .text;
+
+    Future<SaveApp> openWindow(
+      WidgetTester tester, {
+      bool Function(Song song)? refuse,
+    }) async {
+      final app = SaveApp();
+      app.songs.gate = Completer();
+      if (refuse != null) app.songs.refuse = refuse;
+      await app.pump(tester);
+      return app;
+    }
+
+    Future<void> showTab(WidgetTester tester, IconData icon) async {
+      await tester.tap(find.byIcon(icon));
+      await tester.pumpAndSettle();
+    }
+
+    /// Starts importing [text], then opens a scan from the Scan tab.
+    Future<void> importUnderScan(WidgetTester tester, String text) async {
+      await tester.tap(find.text('open import'));
+      await tester.pumpAndSettle();
+      await showTab(tester, Icons.content_paste_outlined);
+      await tester.enterText(textField, text);
+      await tester.pumpAndSettle();
+      final import = importButton();
+      await tester.tap(import);
+      await tester.pump();
+      expect(isEnabled(tester, import), isFalse);
+      await tester.tap(find.byIcon(Icons.document_scanner_outlined));
+      await _pumpFrames(tester);
+      await tester.tap(camera);
+      await _pumpFrames(tester);
+    }
+
+    Future<void> fetchUrl(WidgetTester tester) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('song_import_url_field')),
+        'coalo_zamorano/por_quien_eres_tu-5',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(urlSave);
+      await tester.pumpAndSettle();
+    }
+
+    /// The scan tab's buttons are off during a URL or scan save, so this
+    /// opens the dialog over the window directly.
+    Future<void> openDialog(WidgetTester tester) async {
+      unawaited(
+        ScanFlowModal.show(tester.element(find.byType(SongImportModal))),
+      );
+      await _pumpFrames(tester);
+    }
+
+    Future<void> saveUrlUnderDialog(WidgetTester tester) async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = PageHttp(urlTab);
+      addTearDown(() => HttpOverrides.global = previous);
+      await tester.tap(find.text('open import'));
+      await tester.pumpAndSettle();
+      await fetchUrl(tester);
+      await tester.tap(urlSave);
+      await tester.pump();
+      expect(isEnabled(tester, urlSave), isFalse);
+      await openDialog(tester);
+    }
+
+    Future<void> saveScanUnderDialog(WidgetTester tester) async {
+      await _scanFromModal(tester);
+      await tapOpenInRepertoire(tester);
+      await _pumpFrames(tester);
+      expect(isEnabled(tester, camera), isFalse);
+      await openDialog(tester);
+    }
+
+    /// Ends the save while the dialog still covers the window.
+    Future<void> endSave(WidgetTester tester, SaveApp app) async {
+      expect(find.byType(ScanFlowModal), findsOneWidget);
+      app.songs.gate!.complete();
+      await _pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ScanFlowModal), findsOneWidget);
+      expect(find.byType(SongImportModal), findsOneWidget);
+    }
+
+    /// Stays in the dialog until every message has left.
+    Future<void> outlastMessages(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 31));
+      await _pumpFrames(tester);
+    }
+
+    Future<void> closeDialog(WidgetTester tester) async {
+      // Its own close button: a failure message over it has one too.
+      await tester.tap(
+        find.descendant(
+          of: find.descendant(
+            of: find.byType(ScanFlowModal),
+            matching: find.byType(AppBar),
+          ),
+          matching: find.byIcon(Icons.close),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ScanFlowModal), findsNothing);
+      expect(find.byType(SongImportModal), findsOneWidget);
+      expect(find.textContaining('detail'), findsNothing);
+    }
+
+    testWidgets('keeps the reason a text import was refused', (tester) async {
+      const message = 'Saved 0 of 1 songs. $_notOwner';
+      final app = await openWindow(tester, refuse: (_) => true);
+      await importUnderScan(tester, _backup);
+      await endSave(tester, app);
+      // Said on top too.
+      expect(find.byType(SnackBar), findsWidgets);
+      await outlastMessages(tester);
+      await closeDialog(tester);
+      await showTab(tester, Icons.content_paste_outlined);
+
+      expect(find.text(message), findsOneWidget);
+      expect(isEnabled(tester, importButton()), isTrue);
+    });
+
+    testWidgets('keeps the reason a URL save was refused', (tester) async {
+      final app = await openWindow(tester, refuse: (_) => true);
+      await saveUrlUnderDialog(tester);
+      await endSave(tester, app);
+      expect(find.byType(SnackBar), findsWidgets);
+      await outlastMessages(tester);
+      await closeDialog(tester);
+
+      expect(find.text(_notOwner), findsOneWidget);
+      expect(isEnabled(tester, urlSave), isTrue);
+    });
+
+    testWidgets('keeps the Retry of the scan that was refused', (tester) async {
+      final app = await openWindow(tester, refuse: (_) => true);
+      await saveScanUnderDialog(tester);
+      await endSave(tester, app);
+      expect(find.byType(SnackBar), findsWidgets);
+      await outlastMessages(tester);
+      // Another picture replaces the result the scan sheet offered.
+      app.omr.score = const Score(id: 'scan-2', title: 'Another');
+      await app.container
+          .read(scanControllerProvider.notifier)
+          .captureFromCamera();
+      await tester.pumpAndSettle();
+      await analyzeScan(tester);
+      await closeDialog(tester);
+
+      expect(find.text(_notOwner), findsOneWidget);
+      expect(isEnabled(tester, camera), isTrue);
+      app.songs.refuse = (_) => false;
+      await tester.ensureVisible(scanRetry);
+      await tester.pumpAndSettle();
+      await tester.tap(scanRetry);
+      await tester.pumpAndSettle();
+      expect((await app.songs.stored).single.id, 'scan-1');
+      expect(find.text('detail scan-1'), findsOneWidget);
+    });
+
+    testWidgets('imports only what a partial import missed', (tester) async {
+      final app = await openWindow(tester, refuse: (s) => s.id == 'b');
+      await importUnderScan(tester, twoSongs);
+      await endSave(tester, app);
+      await outlastMessages(tester);
+      await closeDialog(tester);
+      await showTab(tester, Icons.content_paste_outlined);
+      expect(find.text('Saved 1 of 2 songs. $_notOwner'), findsOneWidget);
+      expect(typed(tester), contains('Second'));
+      expect(typed(tester), isNot(contains('First')));
+
+      app.songs.refuse = (_) => false;
+      await app.songs.saveSong(
+        (await app.songs.stored).single.copyWith(title: 'Edited meanwhile'),
+      );
+      app.songs.saves.clear();
+      await tester.tap(importButton());
+      await tester.pumpAndSettle();
+
+      expect(app.songs.saves.map((s) => s.id), ['b']);
+      expect((await app.songs.stored).map((s) => s.title), [
+        'Edited meanwhile',
+        'Second',
+      ]);
+    });
+
+    testWidgets('has no text left to import after a success', (tester) async {
+      final app = await openWindow(tester);
+      await importUnderScan(tester, _backup);
+      await endSave(tester, app);
+      await closeDialog(tester);
+      await showTab(tester, Icons.content_paste_outlined);
+      await app.songs.saveSong(
+        (await app.songs.stored).single.copyWith(title: 'Edited meanwhile'),
+      );
+
+      expect(typed(tester), isEmpty);
+      expect(isEnabled(tester, importButton()), isFalse);
+      expect((await app.songs.stored).single.title, 'Edited meanwhile');
+      // And it is usable again.
+      await tester.enterText(textField, twoSongs);
+      await tester.pumpAndSettle();
+      expect(isEnabled(tester, importButton()), isTrue);
+    });
+
+    testWidgets('keeps text typed while the import ran', (tester) async {
+      final app = await openWindow(tester);
+      await tester.tap(find.text('open import'));
+      await tester.pumpAndSettle();
+      await showTab(tester, Icons.content_paste_outlined);
+      await tester.enterText(textField, _backup);
+      await tester.pumpAndSettle();
+      await tester.tap(importButton());
+      await tester.pump();
+      await tester.enterText(textField, twoSongs);
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.document_scanner_outlined));
+      await _pumpFrames(tester);
+      await tester.tap(camera);
+      await _pumpFrames(tester);
+      await endSave(tester, app);
+      await closeDialog(tester);
+      await showTab(tester, Icons.content_paste_outlined);
+
+      expect(typed(tester), twoSongs);
+      expect(isEnabled(tester, importButton()), isTrue);
+    });
+
+    testWidgets('has no URL song left to save after a success', (tester) async {
+      final app = await openWindow(tester);
+      await saveUrlUnderDialog(tester);
+      await endSave(tester, app);
+      await closeDialog(tester);
+      await app.songs.saveSong(
+        (await app.songs.stored).single.copyWith(title: 'Edited meanwhile'),
+      );
+
+      expect(urlSave, findsNothing);
+      expect((await app.songs.stored).single.title, 'Edited meanwhile');
+      // And it is usable again.
+      await fetchUrl(tester);
+      expect(isEnabled(tester, urlSave), isTrue);
+    });
+
+    testWidgets('keeps a URL song fetched while another was saved', (
+      tester,
+    ) async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = PageHttp(urlTab);
+      addTearDown(() => HttpOverrides.global = previous);
+      final app = await openWindow(tester);
+      await tester.tap(find.text('open import'));
+      await tester.pumpAndSettle();
+      await fetchUrl(tester);
+      await tester.tap(urlSave);
+      await tester.pump();
+      // Submitting the field still fetches while the save runs.
+      await tester.showKeyboard(
+        find.byKey(const ValueKey('song_import_url_field')),
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _pumpFrames(tester);
+      await openDialog(tester);
+      await endSave(tester, app);
+      await closeDialog(tester);
+
+      expect(isEnabled(tester, urlSave), isTrue);
+    });
+
+    testWidgets('has no scan left to save after a success', (tester) async {
+      final app = await openWindow(tester);
+      await saveScanUnderDialog(tester);
+      await endSave(tester, app);
+      await closeDialog(tester);
+      final edited = await _editStored(app);
+
+      expect(scanRetry, findsNothing);
+      expect(app.container.read(scanControllerProvider).extractedScore, isNull);
+      expect((await app.songs.stored).single, edited);
+      expect(isEnabled(tester, camera), isTrue);
+    });
   });
 
   group('URL import', () {
@@ -522,6 +941,11 @@ Por quien eres Tu
         expect(find.byType(SongImportModal), findsOneWidget);
         expect(find.text(expected), findsOneWidget);
         expect(find.textContaining('Successfully'), findsNothing);
+
+        app.songs.saves.clear();
+        await tester.tap(find.byType(FilledButton).last);
+        await tester.pumpAndSettle();
+        expect(app.songs.saves.map((s) => s.id), ['b']);
       });
     }
   });

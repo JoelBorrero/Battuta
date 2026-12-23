@@ -2,6 +2,8 @@
 /// member's own assignments and absences, and the admin's tools.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/design_system/components/stage_empty_state.dart';
 import 'package:battuta/app/design_system/components/stage_surfaces.dart';
 import 'package:battuta/app/routes/app_routes.dart';
@@ -37,6 +39,51 @@ class _CalendarViewState extends ConsumerState<CalendarView> {
   DateTime? _picked;
   DateTime? _browsedMonth;
   final Map<DateTime, GlobalKey> _dayHeaders = {};
+
+  /// The day on screen; see [_checkDay].
+  late DateTime _day;
+  Timer? _midnight;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _day = dateOnly(ref.read(calendarClockProvider)());
+    // The timer does not run while the device sleeps.
+    _lifecycle = AppLifecycleListener(onResume: _checkDay);
+    _armMidnight();
+    // The services outlive this view and may be from another day. Not now:
+    // invalidating during a build throws.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.invalidate(allServiceEventsProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _armMidnight() {
+    final now = ref.read(calendarClockProvider)();
+    _midnight?.cancel();
+    _midnight = Timer(
+      DateTime(now.year, now.month, now.day + 1).difference(now),
+      _checkDay,
+    );
+  }
+
+  /// Moves today and the list of services on once the date has changed.
+  void _checkDay() {
+    _armMidnight();
+    final today = dateOnly(ref.read(calendarClockProvider)());
+    if (today == _day) return;
+    _day = today;
+    ref.invalidate(allServiceEventsProvider);
+    setState(() {});
+  }
 
   void _findCover(ScheduleAlert alert) {
     for (final event in ref.read(allServiceEventsProvider)) {

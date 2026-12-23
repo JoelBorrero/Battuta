@@ -47,9 +47,13 @@ class RecordingSongs extends InMemorySongRepository {
   /// Makes `getSongById` fail for another reason than "not there".
   bool lookupFails = false;
 
+  /// When set, saves wait for it.
+  Completer<void>? gate;
+
   @override
   Future<Either<Failure, Song>> saveSong(Song song) async {
     saves.add(song);
+    await gate?.future;
     if (refuse(song)) return Left(BackendErrorCode.notOwner.failure());
     return super.saveSong(song);
   }

@@ -71,6 +71,24 @@ Song song(String id, {String key = 'G'}) => Song(
   updatedAt: DateTime(2026),
 );
 
+/// Also a read that finishes when the test says so. It answers with what was
+/// stored when it started.
+class _ManualReads extends _ManualSongs {
+  _ManualReads({super.initialSongs});
+
+  /// Set to make the next read wait.
+  Completer<void>? holdNext;
+
+  @override
+  Future<Either<Failure, List<Song>>> getAllSongs() async {
+    final hold = holdNext;
+    holdNext = null;
+    final result = await super.getAllSongs();
+    await hold?.future;
+    return result;
+  }
+}
+
 /// Lists a song that is not there any more.
 class _GoneSongs extends InMemorySongRepository {
   _GoneSongs(this.real) : super(initialSongs: const []);
@@ -165,6 +183,113 @@ void main() {
       repository.saves[0].complete(false);
       await added;
       expect(_keys(container), ['a:G', 'b:G']);
+    });
+  });
+
+  group('a reload and a write: whichever finishes first', () {
+    late _ManualReads repository;
+    late ProviderContainer container;
+    late Repertoire notifier;
+
+    setUp(() async {
+      repository = _ManualReads(initialSongs: [song('a'), song('b')]);
+      container = await _loaded(repository);
+      notifier = container.read(repertoireProvider.notifier);
+    });
+
+    /// Starts a reload; complete the result to let it end.
+    Future<Completer<void>> reload() async {
+      final read = repository.holdNext = Completer<void>();
+      container.invalidate(repertoireProvider);
+      container.read(repertoireProvider);
+      await pumpEventQueue();
+      return read;
+    }
+
+    Future<void> finish(Completer<void> read) async {
+      read.complete();
+      await pumpEventQueue();
+    }
+
+    test('a reload that ends before the save', () async {
+      final added = notifier.addSong(song('c'));
+      await finish(await reload());
+      repository.saves[0].complete(true);
+      await added;
+      await pumpEventQueue();
+      expect(_keys(container), ['a:G', 'b:G', 'c:G']);
+    });
+
+    test('a reload that starts before the add and ends after it', () async {
+      final read = await reload();
+      final added = notifier.addSong(song('c'));
+      repository.saves[0].complete(true);
+      await added;
+      await finish(read);
+      expect(_keys(container), ['a:G', 'b:G', 'c:G']);
+    });
+
+    test('a reload that starts during the save and ends after it', () async {
+      final added = notifier.addSong(song('c'));
+      final read = await reload();
+      repository.saves[0].complete(true);
+      await added;
+      await finish(read);
+      expect(_keys(container), ['a:G', 'b:G', 'c:G']);
+    });
+
+    test('a delete that finishes while a reload is reading', () async {
+      final read = await reload();
+      final deleted = notifier.deleteSong('a');
+      repository.deletes[0].complete(true);
+      await deleted;
+      await finish(read);
+      expect(_keys(container), ['b:G']);
+    });
+
+    test('an import that finishes while a reload is reading', () async {
+      final read = await reload();
+      final imported = notifier.importSongs([song('c')]);
+      repository.saves[0].complete(true);
+      await imported;
+      await finish(read);
+      expect(_keys(container), ['a:G', 'b:G', 'c:G']);
+    });
+
+    test('a song deleted during its add stays deleted', () async {
+      final added = notifier.addSong(song('c'));
+      final deleted = notifier.deleteSong('c');
+      repository.saves[0].complete(true);
+      await added;
+      repository.deletes[0].complete(true);
+      await deleted;
+      await pumpEventQueue();
+      expect(_keys(container), ['a:G', 'b:G']);
+    });
+
+    test('a delete of a song that turns out to be gone', () async {
+      final read = await reload();
+      // Gone behind the list's back, then refused as not found.
+      final removed = repository.deleteSong('a');
+      repository.deletes[0].complete(true);
+      await removed;
+      final deleted = notifier.deleteSong('a');
+      repository.deletes[1].complete(false);
+      expect(await deleted, isNull);
+      await finish(read);
+      expect(_keys(container), ['b:G']);
+    });
+
+    test('a refused write during a reload reverts only its song', () async {
+      final read = await reload();
+      final first = notifier.updateSong(song('a', key: 'A'));
+      final second = notifier.updateSong(song('b', key: 'B'));
+      repository.saves[1].complete(true);
+      await second;
+      repository.saves[0].complete(false);
+      expect(await first, isNotNull);
+      await finish(read);
+      expect(_keys(container), ['a:G', 'b:B']);
     });
   });
 

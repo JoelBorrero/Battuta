@@ -101,12 +101,29 @@ final songByIdProvider = FutureProvider.family<Song?, String>((ref, id) async {
 /// ```
 @riverpod
 class Repertoire extends _$Repertoire {
+  /// Reads of [build] that have not answered yet.
+  int _reading = 0;
+
   /// Loads all songs from the repository on first access.
   @override
   Future<List<Song>> build() async {
     final repository = ref.watch(songRepositoryProvider);
-    final result = await repository.getAllSongs();
-    return result.fold((failure) => throw failure, (songs) => songs);
+    _reading++;
+    try {
+      final result = await repository.getAllSongs();
+      return result.fold<List<Song>>(
+        (failure) => throw failure,
+        (songs) => songs,
+      );
+    } finally {
+      _reading--;
+    }
+  }
+
+  /// A read still under way may have started before the last write: its older
+  /// list is dropped and the songs are read again.
+  void _rereadIfReading() {
+    if (_reading > 0) ref.invalidateSelf();
   }
 
   /// Adds a new [song] to the repertoire, or replaces the one with its id.
@@ -116,14 +133,21 @@ class Repertoire extends _$Repertoire {
   Future<Failure?> addSong(Song song) => _write(song, isNew: true);
 
   /// Imports multiple [songs] into the database and refreshes state.
-  /// Returns the count of saved songs and why the first other one failed.
-  Future<({int saved, Failure? failure})> importSongs(List<Song> songs) async {
+  /// Returns the count of saved songs, the ones that were not saved and why
+  /// the first of those failed.
+  Future<({int saved, List<Song> unsaved, Failure? failure})> importSongs(
+    List<Song> songs,
+  ) async {
     final repository = ref.read(songRepositoryProvider);
     final savedSongs = <Song>[];
+    final unsaved = <Song>[];
     Failure? firstFailure;
     for (final song in songs) {
       final res = await repository.saveSong(song);
-      res.fold((failure) => firstFailure ??= failure, savedSongs.add);
+      res.fold((failure) {
+        firstFailure ??= failure;
+        unsaved.add(song);
+      }, savedSongs.add);
     }
     if (ref.mounted) {
       if (state.hasValue) {
@@ -133,11 +157,12 @@ class Repertoire extends _$Repertoire {
           currentMap[s.id] = s;
         }
         state = AsyncData(currentMap.values.toList());
+        _rereadIfReading();
       } else {
         ref.invalidateSelf();
       }
     }
-    return (saved: savedSongs.length, failure: firstFailure);
+    return (saved: savedSongs.length, unsaved: unsaved, failure: firstFailure);
   }
 
   /// Updates an existing [song] in the repertoire.
@@ -163,6 +188,7 @@ class Repertoire extends _$Repertoire {
       if (ref.mounted) {
         // The list was not loaded: there was nothing to remove it from.
         if (songs == null) ref.invalidateSelf();
+        _removeDeleted(songId);
         _forget(songId);
       }
       return null;
@@ -174,7 +200,10 @@ class Repertoire extends _$Repertoire {
         BackendErrorCode.versionNotFound;
     final result = gone ? null : error;
     if (!ref.mounted) return result;
-    if (gone) _forget(songId);
+    if (gone) {
+      _removeDeleted(songId);
+      _forget(songId);
+    }
     if (songs == null) {
       ref.invalidateSelf();
     } else if (!gone && previous != null) {
@@ -186,6 +215,13 @@ class Repertoire extends _$Repertoire {
       );
     }
     return result;
+  }
+
+  /// Takes a deleted song out again: a reload or its own add may have put it
+  /// back while the delete was running.
+  void _removeDeleted(String songId) {
+    _patch((list) => _without(list, songId));
+    _rereadIfReading();
   }
 
   /// The song is gone from the database: whoever read it while the delete was
@@ -220,7 +256,13 @@ class Repertoire extends _$Repertoire {
       return error;
     }
     if (saved case final value?) {
-      _patch((list) => _replaced(list, value));
+      _patch(
+        (list) => isNew && !list.any((s) => s.id == value.id)
+            // A reload that ended before the save listed the songs without it.
+            ? [...list, value]
+            : _replaced(list, value),
+      );
+      _rereadIfReading();
       return null;
     }
 

@@ -6,6 +6,7 @@ import 'package:battuta/features/organizations/domain/entities/schedule.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/team/presentation/pages/team_page.dart';
 import 'package:battuta/features/team/presentation/providers/calendar_providers.dart';
+import 'package:battuta/features/team/presentation/widgets/month_grid.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -837,6 +838,95 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the Calendar moves on to a new day', () {
+    late DateTime time;
+
+    setUp(() => time = DateTime(2026, 11, 11, 23));
+
+    FakeScheduleRepository services() => FakeScheduleRepository(
+      events: [
+        CalendarEvent(
+          id: 'evt-wed',
+          organizationId: 'org-1',
+          title: 'Wednesday Practice',
+          dateTime: DateTime(2026, 11, 11, 19),
+        ),
+        rehearsal(),
+      ],
+    );
+
+    Future<void> open(WidgetTester tester) =>
+        pump(tester, schedules: services(), clock: () => time);
+
+    MonthGrid grid(WidgetTester tester) =>
+        tester.widget<MonthGrid>(find.byType(MonthGrid));
+
+    void expectDay(WidgetTester tester, int day, {int? selected}) {
+      expect(grid(tester).today.day, day);
+      expect(grid(tester).selected, DateTime(2026, 11, selected ?? day));
+      expect(find.text('Wednesday Practice'), findsNothing);
+      expect(find.text('Friday Rehearsal'), findsOneWidget);
+      expect(find.textContaining('Band Calendar (1)'), findsOneWidget);
+    }
+
+    Future<void> resume(WidgetTester tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('at midnight, untouched', (tester) async {
+      await open(tester);
+      expect(find.text('Wednesday Practice'), findsOneWidget);
+
+      time = DateTime(2026, 11, 12, 0, 0, 1);
+      await tester.pump(const Duration(hours: 1, seconds: 1));
+      await tester.pumpAndSettle();
+      expectDay(tester, 12);
+
+      // And again the night after.
+      time = DateTime(2026, 11, 13, 0, 0, 1);
+      await tester.pump(const Duration(days: 1));
+      await tester.pumpAndSettle();
+      expectDay(tester, 13);
+    });
+
+    testWidgets('on returning to the app', (tester) async {
+      await open(tester);
+
+      // The same day changes nothing.
+      await resume(tester);
+      expect(grid(tester).today.day, 11);
+      expect(find.text('Wednesday Practice'), findsOneWidget);
+
+      time = DateTime(2026, 11, 12, 9);
+      await resume(tester);
+      expectDay(tester, 12);
+    });
+
+    testWidgets('keeping a picked day', (tester) async {
+      await open(tester);
+      await tester.ensureVisible(key('month_day_2026-11-13'));
+      await tester.tap(key('month_day_2026-11-13'));
+      await tester.pumpAndSettle();
+
+      time = DateTime(2026, 11, 12, 9);
+      await resume(tester);
+      expectDay(tester, 12, selected: 13);
+    });
+
+    testWidgets('when the tab is opened again', (tester) async {
+      await open(tester);
+      await tester.tap(find.textContaining('Roster'));
+      await tester.pumpAndSettle();
+
+      time = DateTime(2026, 11, 12, 9);
+      await tester.tap(find.textContaining('Band Calendar'));
+      await tester.pumpAndSettle();
+      expectDay(tester, 12);
     });
   });
 }

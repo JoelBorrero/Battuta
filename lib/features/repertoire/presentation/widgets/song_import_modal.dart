@@ -191,7 +191,18 @@ Unending [D]love amazing [G]grace
     final open = mounted && isRouteCurrent(context);
     switch (result) {
       case LinkedSaved(:final song):
-        if (open && mounted) Navigator.of(context).pop();
+        if (open && mounted) {
+          Navigator.of(context).pop();
+        } else if (mounted) {
+          // It stays under a dialog: nothing left to save a second time.
+          setState(() {
+            _isSaving = false;
+            if (identical(_urlConvertedSong, converted)) {
+              _urlParsedSong = null;
+              _urlConvertedSong = null;
+            }
+          });
+        }
         messenger.showSnackBar(
           SnackBar(
             backgroundColor: AppTheme.stageGreen,
@@ -203,13 +214,15 @@ Unending [D]love amazing [G]grace
         );
       case LinkedSaveFailed(:final failure):
         final message = _failureMessage(l10n, failure);
-        if (open) {
-          // A snackbar would be hidden behind the sheet.
+        // In the window, where it stays; a snackbar would be hidden behind it.
+        if (mounted) {
           setState(() {
             _isSaving = false;
             _urlError = message;
           });
-        } else {
+        }
+        // Under a dialog the window is out of sight: say it on top too.
+        if (!open) {
           messenger.showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.stageRed,
@@ -299,7 +312,11 @@ Unending [D]love amazing [G]grace
     final open = sheet.mounted && isRouteCurrent(sheet);
     switch (result) {
       case LinkedSaved(:final song):
-        if (open && sheet.mounted) Navigator.of(sheet).pop();
+        if (open && sheet.mounted) {
+          Navigator.of(sheet).pop();
+        } else if (mounted) {
+          setState(() => _isSaving = false);
+        }
         messenger.showSnackBar(
           SnackBar(
             backgroundColor: AppTheme.stageGreen,
@@ -312,15 +329,14 @@ Unending [D]love amazing [G]grace
         if (open) router?.push('/repertoire/${song.id}');
       case LinkedSaveFailed(:final failure):
         final message = _failureMessage(l10n, failure);
-        if (open) {
+        if (mounted) {
           setState(() {
             _isSaving = false;
             _scanError = message;
             _retryScan = retry;
           });
-        } else {
-          showSaveFailure(messenger, l10n, message, retry);
         }
+        if (!open) showSaveFailure(messenger, l10n, message, retry);
       case LinkedSaveDismissed():
         if (mounted) setState(() => _isSaving = false);
     }
@@ -398,17 +414,29 @@ Unending [D]love amazing [G]grace
           .read(repertoireProvider.notifier)
           .importSongs(songs);
       final open = mounted && isRouteCurrent(context);
+      // Text changed while it was importing is not what was saved.
+      bool unchanged() => identical(_parsedSongs, songs);
       if (result.failure case final failure?) {
         final reason = _failureMessage(l10n, failure);
         final message =
             l10n?.partialImportError(result.saved, count, reason) ??
             'Saved ${result.saved} of $count songs. $reason';
-        if (open) {
+        if (mounted) {
           setState(() {
             _isImportingText = false;
             _textErrorMessage = message;
+            // Keep only what is missing: a second import must not write the
+            // saved ones again.
+            if (result.saved > 0 && unchanged()) {
+              _parsedSongs = result.unsaved;
+              _textController.text =
+                  SongImportExportService.exportRepertoireToJson(
+                    result.unsaved,
+                  );
+            }
           });
-        } else {
+        }
+        if (!open) {
           scaffoldMessenger.showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.stageRed,
@@ -418,7 +446,18 @@ Unending [D]love amazing [G]grace
         }
         return;
       }
-      if (open && mounted) Navigator.of(context).pop();
+      if (open && mounted) {
+        Navigator.of(context).pop();
+      } else if (mounted) {
+        setState(() {
+          _isImportingText = false;
+          if (unchanged()) {
+            _parsedSongs = [];
+            _isJsonMode = false;
+            _textController.clear();
+          }
+        });
+      }
       scaffoldMessenger.showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.stageGreen,

@@ -142,8 +142,6 @@ Product / ops:
 - Stage preference reads run one after another; `Future.wait` would load them together.
 
 ## From 018: team and calendar redesign
-- The calendar's "follows today" selection moves at the next rebuild after midnight; add a midnight timer (or
-  rebuild on app resume) if the app is often left open overnight.
 
 ## From 019: live redesign
 - End duplicates "Stop Host Server" / "Disconnect"; keep one when the performance view lands.
@@ -213,11 +211,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 ## From 027: silent failures and wrong saves
 - Saving a second scan clears an earlier failed scan's Retry (`save_linked_song.dart:125`), so that scan must be
   photographed again. Close only the progress message, or keep failed scans until saved or dismissed.
-- The Retry message never times out: later messages queue behind it and it can cover the scan sheet's button. Use
-  `persist: false` with a long duration.
-- A scan saved late on the scanner page closes a scan dialog opened meanwhile (`scanner_page.dart:36`, older).
-- A sync reload during an add leaves the saved song out of the list until the next reload (`repertoire_provider.dart:212`,
-  older); add it when no entry has its id.
 - The provider listener in `saveLinkedSong` is not pinned by a test.
 - **Owner question:** importing a JSON backup replaces the song with the same id without asking, even if the stored one
   is newer. "Copy JSON" during a transposed preview also exports the shifted chords under the original id.
@@ -281,3 +274,10 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   cut off at the bottom by about 20 pt, more at 320x568 with 160%. Its tab labels break inside words at 320 pt (older).
 - Still English in Spanish: the notation banner, "(Notation)" title, "Measure #", the import badge and preview card, and the
   PDF share subject.
+
+## From 031: late saves and stale lists
+- On the Repertoire and scanner pages a failed scan's Retry can expire while a dialog covers the page; the scan is then only
+  offered until another picture is taken. Needs a place to keep failed scans.
+- The scanner page's success message has an action, so it never leaves (`scanner_page.dart:51`); nothing links to that page
+  today.
+- A write that ends with no listener, just after the list was rebuilt, can be missed until the next reload.
