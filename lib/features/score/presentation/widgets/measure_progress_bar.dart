@@ -51,37 +51,43 @@ class MeasureProgressBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Measure #${measure!.number} (${measure!.timeSignature})',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isComplete)
-                    const Icon(
-                      Icons.check_circle,
-                      size: 14,
-                      color: Colors.green,
-                    )
-                  else if (hasOverflow)
-                    const Icon(Icons.warning, size: 14, color: Colors.red),
-                  if (isComplete || hasOverflow) const SizedBox(width: 4),
-                  Text(
-                    statusLabel,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w600,
-                    ),
+          // The status goes under the measure name when both do not fit.
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Measure #${measure!.number} (${measure!.timeSignature})',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
                   ),
-                ],
-              ),
-            ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isComplete)
+                      const Icon(
+                        Icons.check_circle,
+                        size: 14,
+                        color: Colors.green,
+                      )
+                    else if (hasOverflow)
+                      const Icon(Icons.warning, size: 14, color: Colors.red),
+                    if (isComplete || hasOverflow) const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        statusLabel,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: statusColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           ClipRRect(

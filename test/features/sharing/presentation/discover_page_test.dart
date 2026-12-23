@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_visibility.dart';
 import 'package:battuta/features/sharing/domain/entities/song_sharing.dart';
@@ -274,6 +276,27 @@ void main() {
       ];
       await open(tester, h, width: width);
       expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (name, theme, brand) in [
+    ('light', AppTheme.light, BattutaBrand.light),
+    ('dark', AppTheme.dark, BattutaBrand.dark),
+  ]) {
+    testWidgets('the song titles use the primary text colour ($name)', (
+      tester,
+    ) async {
+      final h = harness();
+      await h.pump(
+        tester,
+        const DiscoverPage(debounce: Duration.zero),
+        theme: theme,
+      );
+
+      expect(
+        tester.widget<Text>(find.text('Amazing Grace')).style?.color,
+        brand.ink,
+      );
     });
   }
 }

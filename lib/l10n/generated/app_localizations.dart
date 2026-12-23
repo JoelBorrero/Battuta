@@ -5709,7 +5709,7 @@ abstract class AppLocalizations {
   /// Hint at the bottom of my profile
   ///
   /// In en, this message translates to:
-  /// **'Deactivate account is in the ⋯ menu'**
+  /// **'Deactivate account is in the ⋮ menu above'**
   String get profileDeactivateHint;
 
   /// Menu item that makes an organization the active one
@@ -6527,6 +6527,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Song unavailable'**
   String get livePerfSongUnavailable;
+
+  /// More menu entry: import a song
+  ///
+  /// In en, this message translates to:
+  /// **'Import Song / Leadsheet'**
+  String get repertoireImportAction;
+
+  /// More menu entry: export the library as JSON
+  ///
+  /// In en, this message translates to:
+  /// **'Export Repertoire (JSON Backup)'**
+  String get repertoireExportAction;
+
+  /// Message: there is nothing to export
+  ///
+  /// In en, this message translates to:
+  /// **'No songs in repertoire to export'**
+  String get repertoireNothingToExport;
+
+  /// Message: the library was copied as JSON
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{Exported 1 song to clipboard (JSON)} other{Exported {count} songs to clipboard (JSON)}}'**
+  String repertoireExported(int count);
+
+  /// Song menu entry: copy as ChordPro text
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Plain Text / ChordPro'**
+  String get songCopyTextAction;
+
+  /// Message: the song was copied as text
+  ///
+  /// In en, this message translates to:
+  /// **'Song lead sheet copied to clipboard (ChordPro)'**
+  String get songCopiedText;
+
+  /// Song menu entry: copy as JSON
+  ///
+  /// In en, this message translates to:
+  /// **'Copy JSON'**
+  String get songCopyJsonAction;
+
+  /// Message: the song was copied as JSON
+  ///
+  /// In en, this message translates to:
+  /// **'Song JSON copied to clipboard'**
+  String get songCopiedJson;
 }
 
 class _AppLocalizationsDelegate

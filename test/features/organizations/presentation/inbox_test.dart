@@ -578,4 +578,17 @@ void main() {
       });
     }
   });
+
+  testWidgets('the section headings stay muted', (tester) async {
+    final r = repo()..setMyInvitations([_invitation]);
+    final h = harness(r);
+    await pumpApp(tester, h);
+    await openInbox(tester);
+
+    final heading = find.text('Invitations');
+    expect(
+      tester.widget<Text>(heading).style?.color,
+      BattutaBrand.of(tester.element(heading)).inkMuted,
+    );
+  });
 }

@@ -238,36 +238,39 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
           appBar: AppBar(
             title: Text('${_activeScore?.title ?? song.title} (Notation)'),
           ),
-          body: Column(
-            children: [
-              _buildPreviewNotice(context),
+          body: LayoutBuilder(
+            builder: (context, constraints) => Column(
+              children: [
+                _buildPreviewNotice(context),
 
-              // Dynamic Selected Note / Instructions Banner
-              _buildHintBanner(theme),
+                // Dynamic Selected Note / Instructions Banner, left out on a
+                // short screen (a phone held sideways) to leave the staff room.
+                if (constraints.maxHeight >= 420) _buildHintBanner(theme),
 
-              // Audio Playback & Sound Control Bar
-              if (_previewPlayer != null)
-                ScorePlaybackBar(player: _previewPlayer!),
+                // Audio Playback & Sound Control Bar
+                if (_previewPlayer != null)
+                  ScorePlaybackBar(player: _previewPlayer!),
 
-              // Staff Canvas
-              Expanded(
-                child: _activeScore != null
-                    ? StaffCanvas(
-                        score: _controller?.state.score ?? _activeScore!,
-                        selectedCursor: _controller?.state.cursor,
-                        onNotePitchChanged: _onNotePitchChanged,
-                        onNoteTapped: _onNoteTapped,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-
-              // Rhythm Toolbar
-              if (_controller != null)
-                SafeArea(
-                  top: false,
-                  child: RhythmToolbar(controller: _controller!),
+                // Staff Canvas
+                Expanded(
+                  child: _activeScore != null
+                      ? StaffCanvas(
+                          score: _controller?.state.score ?? _activeScore!,
+                          selectedCursor: _controller?.state.cursor,
+                          onNotePitchChanged: _onNotePitchChanged,
+                          onNoteTapped: _onNoteTapped,
+                        )
+                      : const SizedBox.shrink(),
                 ),
-            ],
+
+                // Rhythm Toolbar
+                if (_controller != null)
+                  SafeArea(
+                    top: false,
+                    child: RhythmToolbar(controller: _controller!),
+                  ),
+              ],
+            ),
           ),
         );
       },

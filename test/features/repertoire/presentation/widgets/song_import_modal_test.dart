@@ -1,3 +1,4 @@
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/song_import_modal.dart';
@@ -54,6 +55,23 @@ void main() {
       expect(find.text('Read Sheet Music with Gemini AI'), findsOneWidget);
       expect(find.text('Capture with Camera'), findsOneWidget);
       expect(find.text('Select from Photo Library'), findsOneWidget);
+    });
+
+    testWidgets('the scan icon sits on the info wash of the theme', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget());
+      await tester.tap(find.text('Open Modal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gemini Scan'));
+      await tester.pumpAndSettle();
+
+      final icon = find.byIcon(Icons.document_scanner);
+      final circle = tester.widget<Container>(
+        find.ancestor(of: icon, matching: find.byType(Container)).first,
+      );
+      final brand = BattutaBrand.of(tester.element(icon));
+      expect((circle.decoration! as BoxDecoration).color, brand.wash(brand.info));
     });
 
     testWidgets('typing plain text on Text tab updates preview and sections live', (tester) async {

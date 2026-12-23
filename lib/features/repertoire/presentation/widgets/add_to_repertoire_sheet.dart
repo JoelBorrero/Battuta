@@ -246,6 +246,7 @@ class _AddToRepertoireSheetState extends ConsumerState<AddToRepertoireSheet> {
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.titleSmall
                                               ?.copyWith(
+                                                color: brand.ink,
                                                 fontWeight: FontWeight.w600,
                                               ),
                                         ),

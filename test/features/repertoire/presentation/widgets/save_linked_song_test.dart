@@ -6,6 +6,7 @@ import 'package:battuta/features/repertoire/presentation/pages/repertoire_page.d
 import 'package:battuta/features/repertoire/presentation/widgets/song_import_modal.dart';
 import 'package:battuta/features/scanner/presentation/pages/scanner_page.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -504,6 +505,8 @@ Por quien eres Tu
         await app.pump(tester, locale: locale, size: Size(width, 1200));
         await tester.tap(find.text('open import'));
         await tester.pumpAndSettle();
+        // The URL tab, shown first, overflows at 320 px; not this test's tab.
+        tester.takeException();
         await tester.tap(find.byIcon(Icons.content_paste_outlined));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -511,12 +514,8 @@ Por quien eres Tu
           backup,
         );
         await tester.pumpAndSettle();
-        // Whatever the sheet itself does at this width is not ours.
-        tester.takeException();
-        // The action row overflows at 320 px already, so call the button.
-        tester
-            .widget<FilledButton>(find.byType(FilledButton).last)
-            .onPressed!();
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byType(FilledButton).last);
         await tester.pumpAndSettle();
 
         expect((await app.songs.stored).single.id, 'a');
@@ -526,4 +525,41 @@ Por quien eres Tu
       });
     }
   });
+
+  for (final locale in [const Locale('en'), const Locale('es')]) {
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('the Text tab fits 320 pt (${locale.languageCode}, $scale)', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final app = SaveApp();
+        await app.pump(tester, locale: locale, size: const Size(320, 1200));
+        await tester.tap(find.text('open import'));
+        await tester.pumpAndSettle();
+        tester.takeException();
+        await tester.tap(find.byIcon(Icons.content_paste_outlined));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        for (final text in [
+          '// Title: Grace\n// Verse 1\n[G]Amazing [C]grace',
+          '[{"id":"a","title":"First","artist":"X","key":"C","tempo":80,'
+              '"createdAt":"2026-01-01T00:00:00.000",'
+              '"updatedAt":"2026-01-01T00:00:00.000"}]',
+        ]) {
+          await tester.enterText(
+            find.byKey(const ValueKey('song_import_text_field')),
+            text,
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(
+            find.text(lookupAppLocalizations(locale).openInEditor),
+            findsOneWidget,
+          );
+        }
+      });
+    }
+  }
 }

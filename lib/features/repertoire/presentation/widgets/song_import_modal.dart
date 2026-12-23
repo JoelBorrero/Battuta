@@ -8,6 +8,7 @@ library;
 
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/datasources/song_url_import_service.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -857,7 +858,9 @@ Unending [D]love amazing [G]grace
             child: Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: const Color(0x222E86DE),
+                color: BattutaBrand.of(context).wash(
+                  BattutaBrand.of(context).info,
+                ),
                 shape: BoxShape.circle,
                 border: Border.all(color: AppTheme.stageBlue.withValues(alpha: 0.5), width: 2),
               ),
@@ -1045,38 +1048,42 @@ Unending [D]love amazing [G]grace
               if (_parsedSongs.isNotEmpty) ...[
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _isJsonMode
-                            ? AppTheme.stageBlue.withValues(alpha: 0.2)
-                            : AppTheme.stageAmber.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: _isJsonMode ? AppTheme.stageBlue : AppTheme.stageAmber,
-                          width: 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _isJsonMode ? Icons.data_object : Icons.music_note,
-                            size: 15,
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: _isJsonMode
+                              ? AppTheme.stageBlue.withValues(alpha: 0.2)
+                              : AppTheme.stageAmber.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
                             color: _isJsonMode ? AppTheme.stageBlue : AppTheme.stageAmber,
+                            width: 1,
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _isJsonMode
-                                ? 'JSON Backup (${_parsedSongs.length} ${_parsedSongs.length == 1 ? "song" : "songs"})'
-                                : 'Plain Text Lead Sheet (with // comments)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isJsonMode ? Icons.data_object : Icons.music_note,
+                              size: 15,
                               color: _isJsonMode ? AppTheme.stageBlue : AppTheme.stageAmber,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                _isJsonMode
+                                    ? 'JSON Backup (${_parsedSongs.length} ${_parsedSongs.length == 1 ? "song" : "songs"})'
+                                    : 'Plain Text Lead Sheet (with // comments)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _isJsonMode ? AppTheme.stageBlue : AppTheme.stageAmber,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -1133,53 +1140,64 @@ Unending [D]love amazing [G]grace
           ),
           child: SafeArea(
             top: false,
-            child: Row(
-              children: [
-                OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: primaryTextColor,
-                    side: BorderSide(color: borderColor),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            // Import goes to its own line when the three do not fit.
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: primaryTextColor,
+                          side: BorderSide(color: borderColor),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        ),
+                        child: Text(l10n?.cancel ?? 'Cancel'),
+                      ),
+                      if (_parsedSongs.length == 1)
+                        OutlinedButton.icon(
+                          onPressed: _openTextInEditor,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.stageAmber,
+                            side: const BorderSide(color: AppTheme.stageAmber),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          ),
+                          icon: const Icon(Icons.edit_note, size: 18),
+                          label: Text(l10n?.openInEditor ?? 'Open in Editor'),
+                        ),
+                    ],
                   ),
-                  child: Text(l10n?.cancel ?? 'Cancel'),
-                ),
-                const SizedBox(width: 8),
-                if (_parsedSongs.length == 1)
-                  OutlinedButton.icon(
-                    onPressed: _openTextInEditor,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.stageAmber,
-                      side: const BorderSide(color: AppTheme.stageAmber),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  FilledButton.icon(
+                    onPressed: _parsedSongs.isEmpty || _isImportingText ? null : _saveTextSongsToRepertoire,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.stageAmber,
+                      foregroundColor: AppTheme.obsidianText,
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     ),
-                    icon: const Icon(Icons.edit_note, size: 18),
-                    label: Text(l10n?.openInEditor ?? 'Open in Editor'),
+                    icon: _isImportingText
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.obsidianText),
+                          )
+                        : const Icon(Icons.check, size: 18),
+                    label: Text(
+                      l10n?.importSongCount(_parsedSongs.length) ??
+                          (_parsedSongs.length > 1
+                              ? 'Import All (${_parsedSongs.length})'
+                              : 'Import Song'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: _parsedSongs.isEmpty || _isImportingText ? null : _saveTextSongsToRepertoire,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.stageAmber,
-                    foregroundColor: AppTheme.obsidianText,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  ),
-                  icon: _isImportingText
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.obsidianText),
-                        )
-                      : const Icon(Icons.check, size: 18),
-                  label: Text(
-                    l10n?.importSongCount(_parsedSongs.length) ??
-                        (_parsedSongs.length > 1
-                            ? 'Import All (${_parsedSongs.length})'
-                            : 'Import Song'),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1282,12 +1300,14 @@ Unending [D]love amazing [G]grace
             children: [
               const Icon(Icons.lightbulb_outline, size: 20, color: AppTheme.stageAmber),
               const SizedBox(width: 8),
-              Text(
-                l10n?.textImportHeader ?? 'How to Format Your Lead Sheet',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: primaryTextColor,
+              Expanded(
+                child: Text(
+                  l10n?.textImportHeader ?? 'How to Format Your Lead Sheet',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: primaryTextColor,
+                  ),
                 ),
               ),
             ],

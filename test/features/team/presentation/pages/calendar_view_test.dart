@@ -1,3 +1,5 @@
+import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/domain/entities/schedule.dart';
@@ -78,6 +80,7 @@ void main() {
     String? band,
     DateTime Function()? clock,
     Locale? locale,
+    ThemeData? theme,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -93,6 +96,7 @@ void main() {
               if (clock != null) calendarClockProvider.overrideWithValue(clock),
             ]),
         child: MaterialApp(
+          theme: theme,
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -140,6 +144,30 @@ void main() {
   }
 
   group('Calendar on real data', () {
+    for (final (name, theme, brand) in [
+      ('light', AppTheme.light, BattutaBrand.light),
+      ('dark', AppTheme.dark, BattutaBrand.dark),
+    ]) {
+      testWidgets('recurring schedule titles use the primary colour ($name)', (
+        tester,
+      ) async {
+        await pump(
+          tester,
+          theme: theme,
+          schedules: FakeScheduleRepository(schedules: [sunday()]),
+        );
+        await tapKey(tester, 'recurring_schedules_btn');
+
+        final title = tester.widget<Text>(
+          find.descendant(
+            of: key('schedule_item_sched-1'),
+            matching: find.text('Sunday Worship'),
+          ),
+        );
+        expect(title.style?.color, brand.ink);
+      });
+    }
+
     testWidgets('shows real events and projected occurrences in date order', (
       tester,
     ) async {

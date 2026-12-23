@@ -373,17 +373,21 @@ class _InstrumentChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final brand = BattutaBrand.of(context);
     return Container(
-      height: 32,
+      constraints: const BoxConstraints(minHeight: 32),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: brand.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: brand.border),
       ),
-      child: Text(
-        label,
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+      // Centres the label without taking the whole row.
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+        ),
       ),
     );
   }

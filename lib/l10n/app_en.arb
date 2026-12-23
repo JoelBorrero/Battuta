@@ -3724,7 +3724,7 @@
   "@profileAppSettings": {
     "description": "Row on my profile that opens the app settings"
   },
-  "profileDeactivateHint": "Deactivate account is in the ⋯ menu",
+  "profileDeactivateHint": "Deactivate account is in the ⋮ menu above",
   "@profileDeactivateHint": {
     "description": "Hint at the bottom of my profile"
   },
@@ -4347,5 +4347,42 @@
   "livePerfSongUnavailable": "Song unavailable",
   "@livePerfSongUnavailable": {
     "description": "Title shown for a set song the director does not have and that has no name"
+  },
+  "repertoireImportAction": "Import Song / Leadsheet",
+  "@repertoireImportAction": {
+    "description": "More menu entry: import a song"
+  },
+  "repertoireExportAction": "Export Repertoire (JSON Backup)",
+  "@repertoireExportAction": {
+    "description": "More menu entry: export the library as JSON"
+  },
+  "repertoireNothingToExport": "No songs in repertoire to export",
+  "@repertoireNothingToExport": {
+    "description": "Message: there is nothing to export"
+  },
+  "repertoireExported": "{count, plural, one{Exported 1 song to clipboard (JSON)} other{Exported {count} songs to clipboard (JSON)}}",
+  "@repertoireExported": {
+    "description": "Message: the library was copied as JSON",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "songCopyTextAction": "Copy Plain Text / ChordPro",
+  "@songCopyTextAction": {
+    "description": "Song menu entry: copy as ChordPro text"
+  },
+  "songCopiedText": "Song lead sheet copied to clipboard (ChordPro)",
+  "@songCopiedText": {
+    "description": "Message: the song was copied as text"
+  },
+  "songCopyJsonAction": "Copy JSON",
+  "@songCopyJsonAction": {
+    "description": "Song menu entry: copy as JSON"
+  },
+  "songCopiedJson": "Song JSON copied to clipboard",
+  "@songCopiedJson": {
+    "description": "Message: the song was copied as JSON"
   }
 }

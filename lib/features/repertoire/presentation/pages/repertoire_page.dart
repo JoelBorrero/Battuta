@@ -331,7 +331,12 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
       final songs = ref.read(myLibraryProvider).value ?? [];
       if (songs.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No songs in repertoire to export')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)?.repertoireNothingToExport ??
+                  'No songs in repertoire to export',
+            ),
+          ),
         );
         return;
       }
@@ -341,7 +346,10 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: BattutaBrand.of(context).success,
-            content: Text('Exported ${songs.length} songs to clipboard (JSON)'),
+            content: Text(
+              AppLocalizations.of(context)?.repertoireExported(songs.length) ??
+                  'Exported ${songs.length} songs to clipboard (JSON)',
+            ),
           ),
         );
       }
@@ -502,7 +510,7 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
   Widget _buildMoreMenu(AppLocalizations? l10n) {
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert),
-      tooltip: 'More options',
+      tooltip: l10n?.moreOptions ?? 'More options',
       onSelected: _onMenuSelected,
       itemBuilder: (context) => [
         PopupMenuItem(
@@ -517,23 +525,32 @@ class _RepertoirePageState extends ConsumerState<RepertoirePage> {
             ],
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'import',
           child: Row(
             children: [
-              Icon(Icons.file_download_outlined, size: 20),
-              SizedBox(width: 10),
-              Flexible(child: Text('Import Song / Leadsheet')),
+              const Icon(Icons.file_download_outlined, size: 20),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  l10n?.repertoireImportAction ?? 'Import Song / Leadsheet',
+                ),
+              ),
             ],
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'export_all',
           child: Row(
             children: [
-              Icon(Icons.file_upload_outlined, size: 20),
-              SizedBox(width: 10),
-              Flexible(child: Text('Export Repertoire (JSON Backup)')),
+              const Icon(Icons.file_upload_outlined, size: 20),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  l10n?.repertoireExportAction ??
+                      'Export Repertoire (JSON Backup)',
+                ),
+              ),
             ],
           ),
         ),

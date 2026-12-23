@@ -6,6 +6,7 @@
 library;
 
 import 'package:battuta/app/theme/app_theme.dart';
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/features/audio/presentation/providers/audio_practice_controller.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
@@ -129,6 +130,7 @@ class PracticePlayerBar extends ConsumerWidget {
                                     l10n?.noAudioAttachedTitle ??
                                         'No Reference Audio Attached',
                                     style: theme.textTheme.titleSmall?.copyWith(
+                                      color: BattutaBrand.of(context).ink,
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
@@ -217,6 +219,7 @@ class PracticePlayerBar extends ConsumerWidget {
                                 l10n?.noAudioAttachedTitle ??
                                     'No Reference Audio Attached',
                                 style: theme.textTheme.titleSmall?.copyWith(
+                                  color: BattutaBrand.of(context).ink,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),

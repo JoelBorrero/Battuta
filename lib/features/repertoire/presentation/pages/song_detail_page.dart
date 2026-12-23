@@ -106,6 +106,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   }
 
   Future<void> _onMenuSelected(String value, Song song, Song activeSong) async {
+    final l10n = AppLocalizations.of(context);
     switch (value) {
       case 'transpose':
         await _saveTransposition(song);
@@ -114,12 +115,13 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
       case 'text':
         await _copyToClipboard(
           SongImportExportService.exportSongToPlainText(activeSong),
-          'Song lead sheet copied to clipboard (ChordPro)',
+          l10n?.songCopiedText ??
+              'Song lead sheet copied to clipboard (ChordPro)',
         );
       case 'json':
         await _copyToClipboard(
           SongImportExportService.exportSongToJson(activeSong),
-          'Song JSON copied to clipboard',
+          l10n?.songCopiedJson ?? 'Song JSON copied to clipboard',
         );
       case 'pdf':
         await _exportPdf(activeSong);
@@ -366,32 +368,34 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
                       ),
                     ),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'text',
                     child: _MenuRow(
                       icon: Icons.notes,
-                      label: 'Copy Plain Text / ChordPro',
+                      label:
+                          l10n?.songCopyTextAction ??
+                          'Copy Plain Text / ChordPro',
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'json',
                     child: _MenuRow(
                       icon: Icons.data_object,
-                      label: 'Copy JSON',
+                      label: l10n?.songCopyJsonAction ?? 'Copy JSON',
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'pdf',
                     child: _MenuRow(
                       icon: Icons.picture_as_pdf_outlined,
-                      label: 'Export PDF Lead Sheet',
+                      label: l10n?.exportPdfTooltip ?? 'Export PDF Lead Sheet',
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'midi',
                     child: _MenuRow(
                       icon: Icons.audiotrack_outlined,
-                      label: 'Export MIDI File',
+                      label: l10n?.exportMidiTooltip ?? 'Export MIDI File',
                     ),
                   ),
                   if (canEdit) ...[

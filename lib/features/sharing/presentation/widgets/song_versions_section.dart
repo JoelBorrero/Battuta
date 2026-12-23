@@ -219,6 +219,7 @@ class _VersionRowTile extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
+                          color: brand.ink,
                           fontWeight: FontWeight.w700,
                         ),
                       ),

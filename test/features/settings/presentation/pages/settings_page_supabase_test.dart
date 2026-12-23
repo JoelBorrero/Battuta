@@ -44,7 +44,7 @@ void main() {
     await db.close();
   });
 
-  Widget buildTestApp() {
+  Widget buildTestApp({String? locale}) {
     return ProviderScope(
       overrides: [
         apiKeyStorageProvider.overrideWithValue(_FakeApiKeyStorage()),
@@ -53,10 +53,11 @@ void main() {
         ),
         appDatabaseProvider.overrideWithValue(db),
       ],
-      child: const MaterialApp(
+      child: MaterialApp(
+        locale: locale == null ? null : Locale(locale),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: SettingsPage(),
+        home: const SettingsPage(),
       ),
     );
   }
@@ -176,4 +177,60 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Supabase Project Setup'), findsNothing);
   });
+
+  for (final locale in ['en', 'es']) {
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('the sync card fits 320 pt ($locale, $scale)', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 3000);
+        tester.view.devicePixelRatio = 1.0;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(buildTestApp(locale: locale));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(tester.takeException(), isNull);
+        if (scale > 1) {
+          // The button moved below, so the text keeps a readable width.
+          final title = lookupAppLocalizations(Locale(locale)).readyToSync;
+          final column = find
+              .ancestor(of: find.text(title), matching: find.byType(Column))
+              .first;
+          expect(tester.getSize(column).width, greaterThan(150));
+        }
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+  }
+
+  for (final locale in ['en', 'es']) {
+    testWidgets('the sync button stays beside the text at 360 pt ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildTestApp(locale: locale));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.takeException(), isNull);
+      final title = lookupAppLocalizations(Locale(locale)).readyToSync;
+      final column = tester.getRect(
+        find
+            .ancestor(of: find.text(title), matching: find.byType(Column))
+            .first,
+      );
+      final button = tester.getRect(find.byKey(const ValueKey('sync_now_btn')));
+      expect(button.left, greaterThanOrEqualTo(column.right));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
 }

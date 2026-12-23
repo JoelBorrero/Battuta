@@ -17,6 +17,7 @@ import 'package:battuta/features/repertoire/presentation/widgets/chord_lyrics_vi
 import 'package:battuta/features/repertoire/presentation/widgets/transpose_stepper_card.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,60 @@ void main() {
   }
 
   group('SongDetailPage', () {
+    testWidgets('the song menu and its messages are in Spanish', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 2048);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (_) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [songRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(
+            locale: Locale('es'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: SongDetailPage(songId: 'song-detail-1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> open() async {
+        await tester.tap(find.byKey(const ValueKey('song_menu')));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      for (final entry in [
+        'Copiar texto / ChordPro',
+        'Copiar JSON',
+        'Exportar Partitura PDF',
+        'Exportar Archivo MIDI',
+      ]) {
+        expect(find.text(entry), findsOneWidget);
+      }
+      await tester.tap(find.text('Copiar texto / ChordPro'));
+      await tester.pumpAndSettle();
+      expect(find.text('Canción copiada (ChordPro)'), findsOneWidget);
+
+      ScaffoldMessenger.of(
+        tester.element(find.byKey(const ValueKey('song_menu'))),
+      ).removeCurrentSnackBar();
+      await open();
+      await tester.tap(find.text('Copiar JSON'));
+      await tester.pumpAndSettle();
+      expect(find.text('JSON de la canción copiado'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders full metadata, badges, and chord chart', (
       tester,
     ) async {

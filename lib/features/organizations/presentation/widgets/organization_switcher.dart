@@ -99,6 +99,7 @@ class _SwitcherSheet extends ConsumerWidget {
                 selectedColor: BattutaBrand.of(context).ink,
                 leading: OrganizationLogo(
                   logoPath: organization.logoPath,
+                  name: organization.name,
                   size: 40,
                   ring: organization.id == active?.id,
                 ),

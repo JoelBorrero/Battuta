@@ -42,4 +42,26 @@ void main() {
     expect(find.text('DEC'), findsOneWidget);
     expect(find.text('25'), findsOneWidget);
   });
+
+  for (final large in [false, true]) {
+    testWidgets('shows the year only when it is not this one (large: $large)', (
+      tester,
+    ) async {
+      final year = DateTime.now().year;
+      Future<void> pump(DateTime date) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SetlistDateStamp(date: date, large: large),
+          ),
+        ),
+      );
+
+      await pump(DateTime(year + 1, 3, 5, 9));
+      expect(find.text('${year + 1}'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await pump(DateTime(year, 3, 5, 9));
+      expect(find.text('$year'), findsNothing);
+    });
+  }
 }

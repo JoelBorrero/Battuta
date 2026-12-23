@@ -246,18 +246,17 @@ class _SongEditorSectionCardState extends State<SongEditorSectionCard> {
                       onChanged: (val) => setDialogState(() => bass = val),
                     ),
                     const SizedBox(height: 12),
-                    Row(
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
                       children: [
                         Text(l10n?.beatsLabel ?? 'Beats: '),
                         for (final b in [1, 2, 3, 4, 6])
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: ChoiceChip(
-                              label: Text('$b'),
-                              selected: beats == b,
-                              onSelected: (_) =>
-                                  setDialogState(() => beats = b),
-                            ),
+                          ChoiceChip(
+                            label: Text('$b'),
+                            selected: beats == b,
+                            onSelected: (_) => setDialogState(() => beats = b),
                           ),
                       ],
                     ),
@@ -397,7 +396,7 @@ class _SongEditorSectionCardState extends State<SongEditorSectionCard> {
                       ),
                       if (hasCopySource)
                         PopupMenuButton<EditableSection>(
-                          icon: const Icon(Icons.content_copy, size: 20),
+                          icon: const Icon(Icons.content_paste, size: 20),
                           iconColor: brand.inkMuted,
                           tooltip:
                               l10n?.copyFromExistingSection ??
@@ -541,6 +540,13 @@ class _SongEditorSectionCardState extends State<SongEditorSectionCard> {
                               ),
                             ),
                             backgroundColor: brand.accentWash,
+                            // Wider than the default, for a finger. A taller
+                            // box can trip an assert in RawChip.
+                            deleteIconBoxConstraints: const BoxConstraints(
+                              minWidth: 32,
+                              maxWidth: 32,
+                              maxHeight: 16,
+                            ),
                             onDeleted: () {
                               setState(() {
                                 sec.chords.removeAt(cIdx);

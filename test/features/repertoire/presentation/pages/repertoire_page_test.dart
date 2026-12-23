@@ -4,7 +4,9 @@ import 'package:battuta/features/repertoire/data/repositories/in_memory_song_rep
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/presentation/pages/repertoire_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -173,6 +175,71 @@ void main() {
 
         await tester.tap(find.textContaining('Setlists ('));
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  void mockClipboard(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+  }
+
+  Future<void> openMoreMenu(WidgetTester tester, String locale) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [songRepositoryProvider.overrideWithValue(repository)],
+        child: MaterialApp(
+          locale: Locale(locale),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const RepertoirePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+  }
+
+  group('the more menu', () {
+    testWidgets('is in Spanish, and so is the empty export message', (
+      tester,
+    ) async {
+      repository = InMemorySongRepository(initialSongs: []);
+      await openMoreMenu(tester, 'es');
+
+      expect(find.byTooltip('Más opciones'), findsOneWidget);
+      expect(find.text('Importar canción / partitura'), findsOneWidget);
+      await tester.tap(find.text('Exportar repertorio (copia JSON)'));
+      await tester.pumpAndSettle();
+      expect(find.text('No hay canciones para exportar'), findsOneWidget);
+    });
+
+    for (final (locale, entry, message) in [
+      ('es', 'Exportar repertorio (copia JSON)', 'Se copió 1 canción (JSON)'),
+      (
+        'en',
+        'Export Repertoire (JSON Backup)',
+        'Exported 1 song to clipboard (JSON)',
+      ),
+    ]) {
+      testWidgets('exporting one song says so ($locale)', (tester) async {
+        mockClipboard(tester);
+        await openMoreMenu(tester, locale);
+        await tester.tap(find.text(entry));
+        await tester.pumpAndSettle();
+
+        expect(find.text(message), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

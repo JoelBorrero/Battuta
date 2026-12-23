@@ -220,6 +220,16 @@ void main() {
       ProviderScope.containerOf(tester.element(find.byType(RepertoirePage)));
 
   group('scope switcher', () {
+    testWidgets('an organization without a logo shows its initials', (
+      tester,
+    ) async {
+      await pump(tester);
+      await openPicker(tester);
+
+      expect(find.text('GC'), findsOneWidget);
+      expect(find.text('YB'), findsOneWidget);
+    });
+
     testWidgets('is hidden without organizations', (tester) async {
       await pump(tester, signedIn: false);
       expect(find.byKey(const ValueKey('scope_picker')), findsNothing);

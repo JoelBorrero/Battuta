@@ -6,7 +6,8 @@ import 'package:battuta/app/design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-/// Month over day, the way a calendar page shows the service date.
+/// Month over day, the way a calendar page shows the service date, with the
+/// year below when it is not the current one.
 ///
 /// A setlist's `eventDate` is an instant (a `timestamptz` on the backend, a
 /// local `DateTime` once read back). The stamp always shows its calendar day
@@ -33,6 +34,12 @@ class SetlistDateStamp extends StatelessWidget {
     final locale = Localizations.localeOf(context).toString();
     final day = calendarDay(date);
     final month = DateFormat.MMM(locale).format(day).toUpperCase();
+    final smallStyle = theme.textTheme.labelSmall?.copyWith(
+      color: brand.accentInk,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.4,
+      height: 1.1,
+    );
 
     return Container(
       width: large ? 60 : 52,
@@ -48,15 +55,7 @@ class SetlistDateStamp extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              month,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: brand.accentInk,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
-                height: 1.1,
-              ),
-            ),
+            Text(month, style: smallStyle),
             Text(
               '${day.day}',
               style:
@@ -69,6 +68,8 @@ class SetlistDateStamp extends StatelessWidget {
                         height: 1.1,
                       ),
             ),
+            if (day.year != DateTime.now().year)
+              Text('${day.year}', style: smallStyle),
           ],
         ),
       ),

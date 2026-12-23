@@ -65,6 +65,13 @@ void main() {
     expect(find.text('Archived Choir'), findsNothing);
     expect(
       find.descendant(
+        of: find.byKey(const ValueKey('org_item_org-2')),
+        matching: find.text('YB'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
         of: find.byKey(const ValueKey('org_item_org-1')),
         matching: find.text('Admin'),
       ),

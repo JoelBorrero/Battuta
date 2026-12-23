@@ -268,6 +268,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall?.copyWith(
+                                color: brand.ink,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),

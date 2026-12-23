@@ -42,6 +42,7 @@ class SongSuggestionTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall?.copyWith(
+                      color: brand.ink,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

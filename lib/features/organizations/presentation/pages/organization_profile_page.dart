@@ -302,6 +302,7 @@ class _HeaderCard extends StatelessWidget {
                     OrganizationLogo(
                       key: const ValueKey('org_profile_logo'),
                       logoPath: organization.logoPath,
+                      name: organization.name,
                       size: 96,
                       ring: true,
                     ),

@@ -1,10 +1,11 @@
-/// An organization's logo: its image, or a music-note tile when there is none
-/// (or it cannot be loaded).
+/// An organization's logo: its image, or a tile with its initials (a music
+/// note without a name) when there is none or it cannot be loaded.
 library;
 
 import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/core/services/photo_storage.dart';
 import 'package:battuta/features/profile/presentation/providers/photo_providers.dart';
+import 'package:battuta/features/profile/presentation/widgets/person_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,12 +15,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 class OrganizationLogo extends ConsumerWidget {
   const OrganizationLogo({
     this.logoPath,
+    this.name,
     this.size = 48,
     this.ring = false,
     super.key,
   });
 
   final String? logoPath;
+
+  /// The organization's name, for the initials shown without a logo.
+  final String? name;
   final double size;
   final bool ring;
 
@@ -34,6 +39,7 @@ class OrganizationLogo extends ConsumerWidget {
       logoPath,
     );
     final radius = radiusFor(size);
+    final name = this.name;
 
     return Container(
       width: size,
@@ -49,11 +55,25 @@ class OrganizationLogo extends ConsumerWidget {
           fit: StackFit.expand,
           children: [
             Center(
-              child: Icon(
-                Icons.music_note,
-                size: size * 0.48,
-                color: brand.accentInk,
-              ),
+              child: name == null
+                  ? Icon(
+                      Icons.music_note,
+                      size: size * 0.48,
+                      color: brand.accentInk,
+                    )
+                  // The name itself is always beside the logo.
+                  : ExcludeSemantics(
+                      child: Text(
+                        initialsOf(name),
+                        maxLines: 1,
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          fontSize: size * 0.36,
+                          fontWeight: FontWeight.w700,
+                          color: brand.accentInk,
+                        ),
+                      ),
+                    ),
             ),
             if (url != null)
               Image.network(

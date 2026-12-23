@@ -124,6 +124,7 @@ class _SchedulesSheet extends ConsumerWidget {
                         Text(
                           schedule.title,
                           style: theme.textTheme.titleSmall?.copyWith(
+                            color: brand.ink,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

@@ -130,4 +130,33 @@ void main() {
       expect(OrganizationLogo.radiusFor(48), closeTo(13.4, 0.1));
     });
   });
+
+  group('OrganizationLogo placeholder', () {
+    testWidgets('without a logo: the initials of the name', (tester) async {
+      await tester.pumpWidget(
+        host(const OrganizationLogo(name: 'Grace Church')),
+      );
+      expect(find.text('GC'), findsOneWidget);
+      expect(find.byIcon(Icons.music_note), findsNothing);
+    });
+
+    testWidgets('a logo that fails to load leaves the initials', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        host(
+          const OrganizationLogo(name: 'Grace Church', logoPath: 'o1/a.jpg'),
+          urls: deadUrl,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('GC'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('without a name: the music note', (tester) async {
+      await tester.pumpWidget(host(const OrganizationLogo()));
+      expect(find.byIcon(Icons.music_note), findsOneWidget);
+    });
+  });
 }

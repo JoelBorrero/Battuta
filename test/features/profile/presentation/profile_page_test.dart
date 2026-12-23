@@ -133,11 +133,41 @@ void main() {
       );
     });
 
+    testWidgets('two short instrument chips share a row at 390 pt', (
+      tester,
+    ) async {
+      final organizations = FakeOrganizationRepository(
+        organizations: [org('org-1', 'Grace Church')],
+        members: [
+          member('m1', 'u-me', 'Maria Lopez', instruments: ['oud', 'kazoo']),
+        ],
+      );
+      await pump(tester, organizations: organizations, width: 390);
+
+      final chips = byKey('profile_instruments');
+      Offset chip(String label) => tester.getTopLeft(
+        find.descendant(of: chips, matching: find.text(label)),
+      );
+      expect(chip('kazoo').dy, chip('oud').dy);
+    });
+
+    testWidgets('an organization without a logo shows its initials', (
+      tester,
+    ) async {
+      await pump(tester);
+
+      expect(find.text('GC'), findsOneWidget);
+      expect(find.text('YB'), findsOneWidget);
+    });
+
     testWidgets('the deactivate hint points at the menu', (tester) async {
       await pump(tester);
       await tester.ensureVisible(byKey('profile_sign_out_btn'));
 
-      expect(find.text('Deactivate account is in the ⋯ menu'), findsOneWidget);
+      expect(
+        find.text('Deactivate account is in the ⋮ menu above'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('app settings row opens the settings tab', (tester) async {

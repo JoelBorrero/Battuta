@@ -1,3 +1,4 @@
+import 'package:battuta/app/theme/battuta_brand.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_quality.dart';
@@ -5,6 +6,7 @@ import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
 import 'package:battuta/features/repertoire/presentation/pages/song_editor_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,10 +43,19 @@ void main() {
     repository = InMemorySongRepository(initialSongs: [sampleSong]);
   });
 
-  Widget buildSubject({String? songId}) {
+  Widget buildSubject({String? songId, String? locale}) {
     return ProviderScope(
       overrides: [songRepositoryProvider.overrideWithValue(repository)],
-      child: MaterialApp(home: SongEditorPage(songId: songId)),
+      child: MaterialApp(
+        locale: locale == null ? null : Locale(locale),
+        localizationsDelegates: locale == null
+            ? null
+            : AppLocalizations.localizationsDelegates,
+        supportedLocales: locale == null
+            ? const [Locale('en', 'US')]
+            : AppLocalizations.supportedLocales,
+        home: SongEditorPage(songId: songId),
+      ),
     );
   }
 
@@ -200,6 +211,117 @@ void main() {
         );
       });
     }
+
+    for (final locale in ['en', 'es']) {
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('the add chord dialog fits 320 pt ($locale, $scale)', (
+          tester,
+        ) async {
+          tester.view.physicalSize = const Size(320, 3000);
+          tester.view.devicePixelRatio = 1.0;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          await tester.pumpWidget(
+            buildSubject(songId: 'song-test-1', locale: locale),
+          );
+          await tester.pumpAndSettle();
+          final button = find.byTooltip(
+            lookupAppLocalizations(Locale(locale)).addChordBuilderTooltip,
+          );
+          await tester.ensureVisible(button);
+          await tester.pumpAndSettle();
+          // Only what the dialog raises counts here.
+          tester.takeException();
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+
+    for (final (what, label) in [('tag', 'jazz'), ('chord', 'Cm7 (4b)')]) {
+      testWidgets('a tap 42 pt from the right edge deletes a $what', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1024, 2048);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(buildSubject(songId: 'song-test-1'));
+        await tester.pumpAndSettle();
+        final chip = find.widgetWithText(Chip, label);
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(chip);
+        await tester.tapAt(Offset(rect.right - 42, rect.center.dy));
+        await tester.pumpAndSettle();
+
+        expect(chip, findsNothing);
+      });
+    }
+
+    testWidgets('duplicate and copy from have different icons', (tester) async {
+      tester.view.physicalSize = const Size(1024, 2048);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildSubject(songId: 'song-test-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Duplicate section'));
+      await tester.pumpAndSettle();
+
+      final copy = tester.widget<PopupMenuButton<dynamic>>(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is PopupMenuButton &&
+                  w.tooltip == 'Copy from another section...',
+            )
+            .first,
+      );
+      expect((copy.icon! as Icon).icon, Icons.content_paste);
+    });
+
+    testWidgets('the tap tempo dots go out 3 seconds after the last tap', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1024, 2048);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildSubject());
+      await tester.pumpAndSettle();
+      final tapBtn = find.byKey(const Key('song_tap_tempo_button'));
+      final accent = BattutaBrand.of(tester.element(tapBtn)).accent;
+      int lit() => find
+          .byWidgetPredicate(
+            (w) =>
+                w is Container &&
+                w.constraints?.maxWidth == 18 &&
+                (w.decoration as BoxDecoration?)?.color == accent,
+          )
+          .evaluate()
+          .length;
+      String bpm() => tester.widget<Text>(find.textContaining('BPM')).data!;
+
+      await tester.tap(tapBtn);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(tapBtn);
+      await tester.pump();
+      expect(lit(), 2);
+      final tempo = bpm();
+
+      // The wait starts again with each tap.
+      await tester.pump(const Duration(seconds: 2));
+      expect(lit(), 2);
+      await tester.pump(const Duration(seconds: 1));
+      expect(lit(), 0);
+      expect(bpm(), tempo);
+    });
 
     testWidgets(
       'inserting section with matching name pre-loads chords and lyrics from previous section',

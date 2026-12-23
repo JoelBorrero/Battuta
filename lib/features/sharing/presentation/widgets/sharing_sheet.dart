@@ -331,6 +331,7 @@ class _VisibilityOption extends StatelessWidget {
                         Text(
                           title,
                           style: theme.textTheme.titleSmall?.copyWith(
+                            color: brand.ink,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

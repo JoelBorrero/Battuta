@@ -207,11 +207,6 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
 
-        // The rhythm toolbar overflows at this width already; only errors
-        // raised by the page itself count here.
-        final errors = <String>[];
-        final report = FlutterError.onError;
-        FlutterError.onError = (details) => errors.add(details.toString());
         await tester.pumpWidget(
           ProviderScope(
             overrides: [songRepositoryProvider.overrideWithValue(repository)],
@@ -225,14 +220,62 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        FlutterError.onError = report;
-
         expect(find.text(notice), findsOneWidget);
         expect(tester.getRect(find.text(notice)).right, lessThanOrEqualTo(320));
-        expect(
-          errors.where((e) => e.contains('score_editor_page.dart')),
-          isEmpty,
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final (locale, notice) in [
+      ('en', "Preview only: changes to the notes aren't saved yet."),
+      (
+        'es',
+        'Solo vista previa: los cambios en las notas todavía no se guardan.',
+      ),
+    ]) {
+      Future<void> pumpAt(
+        WidgetTester tester,
+        Size size, {
+        double scale = 1.0,
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [songRepositoryProvider.overrideWithValue(repository)],
+            child: MaterialApp(
+              locale: Locale(locale),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const ScoreEditorPage(songId: 'score-song-1'),
+            ),
+          ),
         );
+        await tester.pumpAndSettle();
+      }
+
+      for (final scale in [1.0, 1.6]) {
+        testWidgets('fits 320 pt ($locale, $scale)', (tester) async {
+          await pumpAt(tester, const Size(320, 900), scale: scale);
+
+          expect(tester.takeException(), isNull);
+          expect(find.text(notice), findsOneWidget);
+        });
+      }
+
+      testWidgets('keeps room for the staff on a phone held sideways '
+          '($locale)', (tester) async {
+        await pumpAt(tester, const Size(667, 375));
+
+        expect(
+          tester.getSize(find.byType(StaffCanvas)).height,
+          greaterThan(40),
+        );
+        expect(find.text(notice).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
       });
     }
 

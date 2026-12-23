@@ -3248,7 +3248,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileAppSettings => 'App settings';
 
   @override
-  String get profileDeactivateHint => 'Deactivate account is in the ⋯ menu';
+  String get profileDeactivateHint =>
+      'Deactivate account is in the ⋮ menu above';
 
   @override
   String get profileSwitchToOrganization => 'Switch to this organization';
@@ -3716,4 +3717,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get livePerfSongUnavailable => 'Song unavailable';
+
+  @override
+  String get repertoireImportAction => 'Import Song / Leadsheet';
+
+  @override
+  String get repertoireExportAction => 'Export Repertoire (JSON Backup)';
+
+  @override
+  String get repertoireNothingToExport => 'No songs in repertoire to export';
+
+  @override
+  String repertoireExported(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Exported $count songs to clipboard (JSON)',
+      one: 'Exported 1 song to clipboard (JSON)',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get songCopyTextAction => 'Copy Plain Text / ChordPro';
+
+  @override
+  String get songCopiedText => 'Song lead sheet copied to clipboard (ChordPro)';
+
+  @override
+  String get songCopyJsonAction => 'Copy JSON';
+
+  @override
+  String get songCopiedJson => 'Song JSON copied to clipboard';
 }

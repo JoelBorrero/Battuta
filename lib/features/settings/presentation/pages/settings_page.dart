@@ -524,49 +524,64 @@ class _SyncStatusCard extends ConsumerWidget {
       _ => l10n?.syncSavedOnDevice ?? 'Everything is also saved on this device',
     };
 
+    final Widget action = syncState.isSyncing
+        ? const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : OutlinedButton(
+            key: const ValueKey('sync_now_btn'),
+            onPressed: () => ref.read(cloudSyncProvider.notifier).triggerSync(),
+            child: Text(l10n?.syncNow ?? 'Sync now'),
+          );
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: brand.ink,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(note, style: TextStyle(fontSize: 13, color: brand.inkMuted)),
+      ],
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: BattutaSpace.lg),
       child: StageCard(
         key: const ValueKey('supabase_sync_status_tile'),
-        child: Row(
-          children: [
-            const StageIconTile(icon: Icons.cloud_outlined, size: 40),
-            const SizedBox(width: BattutaSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: brand.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    note,
-                    style: TextStyle(fontSize: 13, color: brand.inkMuted),
-                  ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // In a narrow card, or with large text, the button goes below.
+            final stacked =
+                constraints.maxWidth <
+                300 * MediaQuery.textScalerOf(context).scale(1);
+            final row = Row(
+              children: [
+                const StageIconTile(icon: Icons.cloud_outlined, size: 40),
+                const SizedBox(width: BattutaSpace.md),
+                Expanded(child: text),
+                if (!stacked) ...[
+                  const SizedBox(width: BattutaSpace.sm),
+                  action,
                 ],
-              ),
-            ),
-            const SizedBox(width: BattutaSpace.sm),
-            if (syncState.isSyncing)
-              const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              OutlinedButton(
-                key: const ValueKey('sync_now_btn'),
-                onPressed: () =>
-                    ref.read(cloudSyncProvider.notifier).triggerSync(),
-                child: Text(l10n?.syncNow ?? 'Sync now'),
-              ),
-          ],
+              ],
+            );
+            if (!stacked) return row;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                row,
+                const SizedBox(height: BattutaSpace.sm),
+                action,
+              ],
+            );
+          },
         ),
       ),
     );

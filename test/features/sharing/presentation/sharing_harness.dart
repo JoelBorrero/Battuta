@@ -74,6 +74,7 @@ class SharingHarness {
     Widget home, {
     double width = 1024,
     double height = 2048,
+    ThemeData? theme,
   }) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1.0;
@@ -117,6 +118,7 @@ class SharingHarness {
           cloudSyncServiceProvider.overrideWithValue(cloudSync),
         ],
         child: MaterialApp.router(
+          theme: theme,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           routerConfig: router,

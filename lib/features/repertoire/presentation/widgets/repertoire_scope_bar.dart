@@ -160,7 +160,11 @@ class _ScopeLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     final org = organization;
     if (org != null) {
-      return OrganizationLogo(logoPath: org.logoPath, size: size);
+      return OrganizationLogo(
+        logoPath: org.logoPath,
+        name: org.name,
+        size: size,
+      );
     }
     final brand = BattutaBrand.of(context);
     return Container(

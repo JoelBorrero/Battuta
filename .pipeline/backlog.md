@@ -88,7 +88,6 @@ Product / ops:
   `version_shares` select capped at 1000 rows) and reads all pages eagerly: move to an RPC or view.
 
 ## From 009: song sharing
-- `PracticePlayerBar` overflows by 25 px at 320 px (`practice_player_bar.dart:151`, pre-existing).
 - Hard-coded English "(copy)" fallback label in `song_sharing_repository_impl.dart:146` (UI never reaches it).
 - The "Owned by" banner says "another user" for versions opened from Discover (no owner name cached).
 - A public version opened from Discover is removed by the next sync unless it is in reach (repertoire/setlists).
@@ -99,7 +98,6 @@ Product / ops:
   and reach only people who can already see the song; revisit if ids are ever exposed more widely.
 - Songs created by `find_or_create_song` whose first version push then fails stay as empty songs (reused on
   retry by the same key; no cleanup job).
-- The song editor overflows below ~480 px (claimed pre-existing, not re-checked at base).
 - Version pushes through `find_or_create_song`, move and rename collision are covered only by the integration
   suite.
 
@@ -125,16 +123,10 @@ Product / ops:
 - "Upcoming" counts only the active organization while the other tiles count across organizations.
 
 ## From 013: repertoire redesign
-- The Repertoire ⋮ menu labels are hard-coded English ('More options', 'Import Song / Leadsheet',
-  'Export Repertoire...'); move them to l10n.
-  Same for the Song detail ⋮ export labels (ChordPro / JSON copy, PDF / MIDI export).
-- `song_import_modal.dart` still has a `Color(0x222E86DE)` literal; replace with a brand role.
 - Wide windows lost the one-tap import / scan icons (now in the ⋮ menu); show them in the search row at
   ≥ 480 pt if users miss them.
 
 ## From 015: setlist detail redesign
-- The setlist date stamp shows month / day only (the old chip showed m/d/yyyy). Show the year when it is not
-  the current year, in the stamp or the meta line.
 - `eventDate` is shown with `toLocal()`. If a date picker is added that stores a calendar day as UTC
   midnight, store it as local noon or a date-only value, or users west of UTC see the previous day.
 - Removing a song from a setlist has no confirmation or undo; consider an undo snackbar.
@@ -147,7 +139,6 @@ Product / ops:
 - The footer's "♪" (U+266A) relies on the platform font; consider an inline icon.
 
 ## From 017: stage preferences
-- Settings sync status card overflows (~13 px) at 320 pt with 160% system text scale (pre-existing).
 - Stage preference reads run one after another; `Future.wait` would load them together.
 
 ## From 018: team and calendar redesign
@@ -158,17 +149,12 @@ Product / ops:
 - End duplicates "Stop Host Server" / "Disconnect"; keep one when the performance view lands.
 
 ## From 020: editor and scanner layout
-- Song editor tap-tempo beat dots stay lit while idle (pruning runs only on the next tap), contradicting the
-  "wait 3 seconds to start over" hint; prune with a timer.
-- Tag and chord `Chip` delete icons in the song editor are well under 44 pt.
 - Tap tempo calls `DateTime.now()` directly; add a clock seam so the test can assert the exact BPM.
-- The editor's Duplicate and Copy-from section icons look alike.
 
 ## From 021: audit of screens built on main against Battuta Screens
 Effort: S small, M medium, L needs data / backend. Shared fixes first, they recur across screens.
-- **Shared:** `titleSmall` is muted in the theme, so card titles render grey (Discover, Recurring schedules) (S).
-  `OrganizationLogo` has no initials fallback (music note instead) (S). A banner + hanging-logo header and
-  labelled 52 pt input fields recur across screens: build them once as shared widgets (M).
+- **Shared:** a banner + hanging-logo header and labelled 52 pt input fields recur across screens: build them once as
+  shared widgets (M).
 - **Welcome — needs redesign** (`welcome_page.dart`): 300 pt hero card with amber bars, mark tile and
   "BATTUTA" missing; left-aligned 32/800 title; 52 pt buttons pinned to the bottom (M).
 - **Sign in — needs redesign** (`sign_in_page.dart`, `account_form.dart`): back-only header with a 30/800
@@ -182,12 +168,11 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - **Inbox — minor** (`inbox_page.dart`, `invitation_card.dart`): updates as one bordered list with the
   organization in the meta line; invitation card with organization tile, inviter subtitle, equal-width
   buttons and "Join"; amber "Mark all as read"; uppercase section headers; "You are all caught up" footer (S–M).
-- **Discover — minor** (`discover_page.dart`): grey result titles (shared fix); filter pills (needs query
+- **Discover — minor** (`discover_page.dart`): filter pills (needs query
   support, M); "N PUBLIC SONGS" count; versions count and "Shared by" row; bordered "+" add tile (S).
-- **Profile — minor** (`profile_page.dart`, `my_organizations_section.dart`): instrument chips stretch to
-  full width (bug: `Container` with alignment inside a `Wrap`) and lack icons (S); "ACTIVE" tag with the role
-  in the subtitle; initials logos; `InkWell` → `BattutaPressable`; `StageStatTile` / `StageGroup`; hint copy
-  "⋮ menu above" (S).
+- **Profile — minor** (`profile_page.dart`, `my_organizations_section.dart`): instrument chips
+  lack icons (S); "ACTIVE" tag with the role in the subtitle; `InkWell` → `BattutaPressable`; `StageStatTile` /
+  `StageGroup` (S).
 - **Organization profile — needs redesign** (`organization_profile_page.dart`): banner with centred hanging
   logo and name and one "Manage" button; separate stat tiles ordered Members / Songs / Bands; Members section
   first with an "N more members" avatar stack; Next-up date tile with month on amber wash (M).
@@ -196,8 +181,7 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   (need backend data, L); Membership as a grouped list with "Members and roles" and a red "Leave" row;
   archive approvals with avatars, green "Approved", outlined "Approve archive" (S–M).
 - **Recurring schedules — needs redesign** (`recurring_schedules_sheet.dart`): a full page with back instead
-  of a bottom sheet (M); grey titles (shared fix); "Active" uses `AppTheme.stageGreen`
-  (`calendar_support.dart:37`) instead of `brand.success` (S); four short actions on one row; dashed hint
+  of a bottom sheet (M); four short actions on one row; dashed hint
   footer and "· next N services" summary (S).
 - **Repeating service form — needs redesign** (`service_form_dialog.dart`): full-screen form with Cancel /
   Create in the header and service type as pills instead of an `AlertDialog` (M); the Repeats card (Once /
@@ -232,11 +216,9 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - The Retry message never times out: later messages queue behind it and it can cover the scan sheet's button. Use
   `persist: false` with a long duration.
 - A scan saved late on the scanner page closes a scan dialog opened meanwhile (`scanner_page.dart:36`, older).
-- The notation notice overflows the editor by 2 px at 667x375 in Spanish (`score_editor_page.dart:243`).
 - A sync reload during an add leaves the saved song out of the list until the next reload (`repertoire_provider.dart:212`,
   older); add it when no entry has its id.
 - The provider listener in `saveLinkedSong` is not pinned by a test.
-- Import window and rhythm toolbar overflow at 320 px (older; `measure_progress_bar.dart:54`).
 - **Owner question:** importing a JSON backup replaces the song with the same id without asking, even if the stored one
   is newer. "Copy JSON" during a transposed preview also exports the shifted chords under the original id.
 - Song editor saves without `coverImagePath`; pass `_originalSong?.coverImagePath` before covers get a screen.
@@ -290,3 +272,12 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - A crop error is titled "Recognition Error"; the Android crop screen has an English title and an off-brand toolbar.
 - "Crop System" does nothing on desktop; hide it there or add a cropper.
 - The "my absences" header overflows by 7.5 px at 320 px in Spanish (`my_calendar_sections.dart:197`, older).
+
+## From 028: small screen fixes
+- **Owner question:** should small headings (Pending, Bands, My services) turn dark like the card titles?
+- **Owner question:** on a phone held sideways the notation editor hides the instructions and the selected note's pitch and
+  rhythm, and the staff lines still show only after scrolling. Is sideways use worth its own layout?
+- The import window with large text: at 375x667 (es, 160%), 320x700 (en, 160%) and 320x568 (from 130%) the Import button is
+  cut off at the bottom by about 20 pt, more at 320x568 with 160%. Its tab labels break inside words at 320 pt (older).
+- Still English in Spanish: the notation banner, "(Notation)" title, "Measure #", the import badge and preview card, and the
+  PDF share subject.

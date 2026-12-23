@@ -84,6 +84,7 @@ class MyOrganizationsSection extends ConsumerWidget {
                   Text(
                     l10n.noOrganizationsYet,
                     style: theme.textTheme.titleSmall?.copyWith(
+                      color: brand.ink,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -230,7 +231,10 @@ class _OrganizationCard extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
                 child: Row(
                   children: [
-                    OrganizationLogo(logoPath: organization.logoPath),
+                    OrganizationLogo(
+                      logoPath: organization.logoPath,
+                      name: organization.name,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

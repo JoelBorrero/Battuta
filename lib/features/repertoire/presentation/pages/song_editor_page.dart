@@ -5,6 +5,8 @@
 /// with chord chart parsing, reordering, and lyrics.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -65,6 +67,7 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
 
   // Tap-tempo timestamp tracker
   final List<DateTime> _tapTimestamps = [];
+  Timer? _tapReset;
 
   /// Beat dots shown under the tap-tempo button.
   static const int _tapDotCount = 8;
@@ -105,6 +108,7 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
 
   @override
   void dispose() {
+    _tapReset?.cancel();
     _titleController.dispose();
     _artistController.dispose();
     _tagInputController.dispose();
@@ -162,6 +166,11 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
     // Keep taps from the last 3 seconds only
     _tapTimestamps.removeWhere((t) => now.difference(t).inMilliseconds > 3000);
     setState(() {});
+    _tapReset?.cancel();
+    _tapReset = Timer(
+      const Duration(seconds: 3),
+      () => setState(_tapTimestamps.clear),
+    );
 
     if (_tapTimestamps.length >= 2) {
       var totalDeltaMs = 0;
@@ -772,6 +781,13 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
                     children: _tags.map((tag) {
                       return Chip(
                         label: Text(tag),
+                        // Wider than the default, for a finger. A taller box
+                        // can trip an assert in RawChip.
+                        deleteIconBoxConstraints: const BoxConstraints(
+                          minWidth: 32,
+                          maxWidth: 32,
+                          maxHeight: 16,
+                        ),
                         onDeleted: () {
                           setState(() => _tags.remove(tag));
                         },
@@ -1010,6 +1026,7 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
                 Text(
                   l10n?.tapTempo ?? 'Tap Tempo',
                   style: theme.textTheme.titleSmall?.copyWith(
+                    color: brand.ink,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

@@ -1016,7 +1016,7 @@
   "@profileAppSettings": {
     "description": "Row on my profile that opens the app settings"
   },
-  "profileDeactivateHint": "Desactivar la cuenta está en el menú ⋯",
+  "profileDeactivateHint": "Desactivar la cuenta está en el menú ⋮ de arriba",
   "@profileDeactivateHint": {
     "description": "Hint at the bottom of my profile"
   },
@@ -1347,5 +1347,13 @@
   "liveNowFollowingOpen": "Abrir",
   "liveUpdateRequired": "Actualiza Battuta",
   "liveUpdateRequiredBody": "Esta sesión se inició con otra versión de Battuta. Actualiza Battuta en ambos dispositivos para seguirla.",
-  "livePerfSongUnavailable": "Canción no disponible"
+  "livePerfSongUnavailable": "Canción no disponible",
+  "repertoireImportAction": "Importar canción / partitura",
+  "repertoireExportAction": "Exportar repertorio (copia JSON)",
+  "repertoireNothingToExport": "No hay canciones para exportar",
+  "repertoireExported": "{count, plural, one{Se copió 1 canción (JSON)} other{Se copiaron {count} canciones (JSON)}}",
+  "songCopyTextAction": "Copiar texto / ChordPro",
+  "songCopiedText": "Canción copiada (ChordPro)",
+  "songCopyJsonAction": "Copiar JSON",
+  "songCopiedJson": "JSON de la canción copiado"
 }

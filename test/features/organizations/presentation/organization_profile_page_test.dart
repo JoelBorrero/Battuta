@@ -129,6 +129,20 @@ void main() {
   Finder byKey(String key) => find.byKey(ValueKey(key));
 
   group('as an admin', () {
+    testWidgets('an organization without a logo shows its initials', (
+      tester,
+    ) async {
+      await pump(tester);
+
+      expect(
+        find.descendant(
+          of: byKey('org_profile_logo'),
+          matching: find.text('GC'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('header: name, badge, description and admin controls', (
       tester,
     ) async {

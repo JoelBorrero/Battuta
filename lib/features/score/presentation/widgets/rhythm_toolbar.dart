@@ -188,36 +188,40 @@ class RhythmToolbar extends StatelessWidget {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         onPressed: canFit ? () => controller.assignDuration(duration) : null,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              glyph,
-              style: TextStyle(
-                fontFamily: SmuflGlyphs.fontFamily,
-                fontSize: 22,
-                color: canFit
-                    ? (isSelected
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurface)
-                    : theme.disabledColor,
-                height: 1.0,
+        // Large text shrinks to stay inside the button.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                glyph,
+                style: TextStyle(
+                  fontFamily: SmuflGlyphs.fontFamily,
+                  fontSize: 22,
+                  color: canFit
+                      ? (isSelected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurface)
+                      : theme.disabledColor,
+                  height: 1.0,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.bold,
-                color: canFit
-                    ? (isSelected
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurfaceVariant)
-                    : theme.disabledColor,
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                  color: canFit
+                      ? (isSelected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant)
+                      : theme.disabledColor,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
