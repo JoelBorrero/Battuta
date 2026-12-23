@@ -120,7 +120,9 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
         );
       case 'json':
         await _copyToClipboard(
-          SongImportExportService.exportSongToJson(activeSong),
+          // The stored song: the preview's key and chords under the same id
+          // would replace the song with them when imported.
+          SongImportExportService.exportSongToJson(song),
           l10n?.songCopiedJson ?? 'Song JSON copied to clipboard',
         );
       case 'pdf':

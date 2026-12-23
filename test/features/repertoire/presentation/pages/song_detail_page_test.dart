@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/failures.dart';
@@ -628,5 +630,42 @@ void main() {
         expect(find.text('Edit in Notation Editor'), findsOneWidget);
       },
     );
+  });
+
+  testWidgets('Copy JSON with a preview on gives the stored song', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1024, 2048);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(buildSubject(songId: 'song-detail-1'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Up 1 semitone'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('+2'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('song_menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy JSON'));
+    await tester.pumpAndSettle();
+
+    final json = jsonDecode(copied!) as Map<String, dynamic>;
+    expect(json['id'], 'song-detail-1');
+    expect(json['key'], 'C');
+    final chords = ((json['sections'] as List).single as Map)['chords'] as List;
+    expect([for (final c in chords) (c as Map)['root']], ['A', 'D']);
   });
 }

@@ -12,6 +12,52 @@ import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/services/song_text_parser.dart';
 import 'package:uuid/uuid.dart';
 
+/// What was read about a stored song. Compared as a whole after the question
+/// is answered, so that any change to it asks again.
+class StoredCopy {
+  const StoredCopy(this.song);
+
+  final Song song;
+
+  @override
+  bool operator ==(Object other) => other is StoredCopy && other.song == song;
+
+  @override
+  int get hashCode => song.hashCode;
+}
+
+/// What importing one song of a file would do.
+enum ImportKind {
+  /// Not stored here.
+  isNew,
+
+  /// Stored here and the account may edit it: replaced only after asking.
+  mine,
+
+  /// Stored here and read-only: never replaced.
+  viewOnly,
+}
+
+/// One song of a file and the stored song with its id, if there is one.
+class ImportEntry {
+  const ImportEntry(this.file, this.stored, this.kind);
+
+  /// The song of the file.
+  final Song file;
+  final StoredCopy? stored;
+  final ImportKind kind;
+
+  /// What an import writes: [file] under the id of the stored song, which can
+  /// differ from the one the file has.
+  Song get toWrite {
+    final id = stored?.song.id;
+    return id == null || id == file.id ? file : file.copyWith(id: id);
+  }
+}
+
+/// Which of two copies of a song is the later one.
+enum NewerCopy { device, file }
+
 class SongImportExportService {
   const SongImportExportService._();
 
@@ -20,13 +66,75 @@ class SongImportExportService {
 
   /// Serializes a single [Song] to formatted JSON.
   static String exportSongToJson(Song song) {
-    return _jsonEncoder.convert(song.toJson());
+    return _jsonEncoder.convert(_exportJson(song));
   }
 
   /// Serializes a list of [Song]s to a formatted JSON array (backup format).
   static String exportRepertoireToJson(List<Song> songs) {
-    final list = songs.map((s) => s.toJson()).toList();
+    final list = songs.map(_exportJson).toList();
     return _jsonEncoder.convert(list);
+  }
+
+  /// Dates leave the device in UTC: without a time zone another one reads them
+  /// hours off.
+  static Map<String, dynamic> _exportJson(Song song) => song
+      .copyWith(
+        createdAt: song.createdAt.toUtc(),
+        updatedAt: song.updatedAt.toUtc(),
+      )
+      .toJson();
+
+  /// The songs of an import that are still to be saved, as JSON that parses
+  /// back to the same: dates stay with or without a time zone as they came,
+  /// and a song of [undated] gets none.
+  static String exportRemainingToJson(List<Song> songs, Set<Song> undated) {
+    return _jsonEncoder.convert([
+      for (final song in songs)
+        song.toJson()..removeWhere(
+          (key, _) => key == 'updatedAt' && undated.contains(song),
+        ),
+    ]);
+  }
+
+  /// Sorts the songs of a file by what importing them would do. [stored] holds
+  /// the stored song found for each id of the file. The same song twice counts
+  /// once, with the last copy.
+  static List<ImportEntry> sortImport(
+    List<Song> songs,
+    Map<String, Song> stored,
+    String? accountId,
+  ) {
+    final entries = <String, ImportEntry>{};
+    for (final song in songs) {
+      final found = stored[song.id];
+      entries[found?.id ?? song.id] = switch (found) {
+        null => ImportEntry(song, null, ImportKind.isNew),
+        _ => ImportEntry(
+          song,
+          StoredCopy(found),
+          found.isEditableBy(accountId)
+              ? ImportKind.mine
+              : ImportKind.viewOnly,
+        ),
+      };
+    }
+    return entries.values.toList();
+  }
+
+  /// Which copy to mark as newer: none without a date in the file or when both
+  /// are equal to the minute. A file date without a time zone can be hours off,
+  /// so it counts only when the two are more than 26 hours apart.
+  static NewerCopy? newerCopy({
+    required DateTime device,
+    required DateTime file,
+    required bool fileDated,
+  }) {
+    if (!fileDated) return null;
+    int minute(DateTime d) => d.millisecondsSinceEpoch ~/ 60000;
+    final gap = file.difference(device);
+    if (!file.isUtc && gap.abs() <= const Duration(hours: 26)) return null;
+    if (minute(file) == minute(device)) return null;
+    return gap.isNegative ? NewerCopy.device : NewerCopy.file;
   }
 
   /// Serializes a [Song] to plain text with `//` comment section delimiters
@@ -77,36 +185,45 @@ class SongImportExportService {
   }
 
   /// Parses one or more songs from either JSON (single song or array) or plain text.
-  static List<Song> parseMultipleSongs(String raw, {String? fallbackTitle}) {
+  static List<Song> parseMultipleSongs(String raw, {String? fallbackTitle}) =>
+      parseBackup(raw, fallbackTitle: fallbackTitle).songs;
+
+  /// [parseMultipleSongs], telling which of the songs had no valid `updatedAt`
+  /// and got today's. [undated] compares by identity: two songs of a file can
+  /// be equal.
+  static ({List<Song> songs, Set<Song> undated}) parseBackup(
+    String raw, {
+    String? fallbackTitle,
+  }) {
     final trimmed = raw.trim();
+    final undated = Set<Song>.identity();
 
     if (isJson(trimmed)) {
       final decoded = jsonDecode(trimmed);
-      if (decoded is List) {
+      if (decoded is List || decoded is Map) {
         final songs = <Song>[];
-        for (final item in decoded) {
-          if (item is Map<String, dynamic>) {
-            songs.add(Song.fromJson(_sanitizeSongJson(item)));
-          } else if (item is Map) {
-            songs.add(Song.fromJson(_sanitizeSongJson(Map<String, dynamic>.from(item))));
-          }
+        for (final item in decoded is List ? decoded : [decoded]) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final song = Song.fromJson(_sanitizeSongJson(map));
+          songs.add(song);
+          if (!_isDate(map['updatedAt'])) undated.add(song);
         }
-        return songs;
-      } else if (decoded is Map<String, dynamic>) {
-        return [Song.fromJson(_sanitizeSongJson(decoded))];
-      } else if (decoded is Map) {
-        return [Song.fromJson(_sanitizeSongJson(Map<String, dynamic>.from(decoded)))];
+        return (songs: songs, undated: undated);
       }
     }
 
     // Plain text input yields a single song
-    return [
-      SongTextParser.parse(
-        rawText: raw,
-        fallbackTitle: fallbackTitle,
-      ),
-    ];
+    return (
+      songs: [
+        SongTextParser.parse(rawText: raw, fallbackTitle: fallbackTitle),
+      ],
+      undated: undated,
+    );
   }
+
+  static bool _isDate(Object? value) =>
+      value is String && DateTime.tryParse(value) != null;
 
   /// Sanitizes loose or external JSON to guarantee compatibility with [Song.fromJson].
   static Map<String, dynamic> _sanitizeSongJson(Map<String, dynamic> map) {

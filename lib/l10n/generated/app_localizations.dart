@@ -6599,6 +6599,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This setlist no longer exists.'**
   String get setlistGone;
+
+  /// Title of the question before an import replaces songs
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 song already exists} other{{count} songs already exist}}'**
+  String importConflictTitle(int count);
+
+  /// Date of the stored copy of a song
+  ///
+  /// In en, this message translates to:
+  /// **'On this device: {date}'**
+  String importOnDevice(String date);
+
+  /// Date of the imported copy of a song
+  ///
+  /// In en, this message translates to:
+  /// **'In the file: {date}'**
+  String importInFile(String date);
+
+  /// The imported copy of a song has no date
+  ///
+  /// In en, this message translates to:
+  /// **'In the file: no date'**
+  String get importInFileNoDate;
+
+  /// Mark on the later of the two copies of a song
+  ///
+  /// In en, this message translates to:
+  /// **'Newer'**
+  String get importNewer;
+
+  /// Heading of the songs an import never replaces
+  ///
+  /// In en, this message translates to:
+  /// **'Belongs to someone else, won\'\'t be changed'**
+  String get importOthersHeader;
+
+  /// Button: import without replacing anything
+  ///
+  /// In en, this message translates to:
+  /// **'Import only the new ones ({count})'**
+  String importOnlyNew(int count);
+
+  /// Button: replace the stored songs
+  ///
+  /// In en, this message translates to:
+  /// **'Replace'**
+  String get importReplace;
+
+  /// Message after one song is imported
+  ///
+  /// In en, this message translates to:
+  /// **'Successfully imported \"{title}\" to repertoire'**
+  String importedSong(String title);
+
+  /// Message after several songs are imported
+  ///
+  /// In en, this message translates to:
+  /// **'Successfully imported {count} songs to repertoire'**
+  String importedSongs(int count);
+
+  /// Part of the import message: songs that were not replaced
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 song belongs to someone else and was skipped.} other{{count} songs belong to someone else and were skipped.}}'**
+  String importSkippedOthers(int count);
+
+  /// Every song of the file belongs to somebody else
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Nothing was imported: the song belongs to someone else.} other{Nothing was imported: the {count} songs belong to someone else.}}'**
+  String importNothingOthers(int count);
 }
 
 class _AppLocalizationsDelegate

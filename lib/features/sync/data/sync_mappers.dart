@@ -92,7 +92,9 @@ SongsCompanion songCompanionFromRemote(
     createdAt: Value(
       DateTime.tryParse('${row['created_at']}') ?? DateTime.now(),
     ),
-    updatedAt: Value(DateTime.parse(updatedAt)),
+    // When it was edited, not when the server got it: an import compares this
+    // date with the file's.
+    updatedAt: Value(DateTime.fromMillisecondsSinceEpoch(_editedAtMs(row))),
     songWorkId: Value(row['song_id'] as String?),
     ownerId: Value(ownerId),
     label: Value(row['label'] as String? ?? 'Original'),

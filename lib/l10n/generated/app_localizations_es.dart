@@ -3800,4 +3800,74 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get setlistGone => 'Esta lista ya no existe.';
+
+  @override
+  String importConflictTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ya existen $count canciones',
+      one: 'Ya existe 1 canción',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importOnDevice(String date) {
+    return 'En este dispositivo: $date';
+  }
+
+  @override
+  String importInFile(String date) {
+    return 'En el archivo: $date';
+  }
+
+  @override
+  String get importInFileNoDate => 'En el archivo: sin fecha';
+
+  @override
+  String get importNewer => 'Más reciente';
+
+  @override
+  String get importOthersHeader => 'Es de otra persona, no se cambiará';
+
+  @override
+  String importOnlyNew(int count) {
+    return 'Importar solo las nuevas ($count)';
+  }
+
+  @override
+  String get importReplace => 'Reemplazar';
+
+  @override
+  String importedSong(String title) {
+    return 'Se importó \"$title\" al repertorio';
+  }
+
+  @override
+  String importedSongs(int count) {
+    return 'Se importaron $count canciones al repertorio';
+  }
+
+  @override
+  String importSkippedOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count canciones son de otras personas y se omitieron.',
+      one: '1 canción es de otra persona y se omitió.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String importNothingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'No se importó nada: las $count canciones son de otras personas.',
+      one: 'No se importó nada: la canción es de otra persona.',
+    );
+    return '$_temp0';
+  }
 }

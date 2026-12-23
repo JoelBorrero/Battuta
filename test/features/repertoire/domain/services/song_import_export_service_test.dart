@@ -162,4 +162,128 @@ void main() {
       expect(imported.title, 'Cornerstone');
     });
   });
+
+  group('import dates', () {
+    final song = Song(
+      id: 'a',
+      title: 'A',
+      artist: 'B',
+      key: 'C',
+      tempo: 90,
+      createdAt: DateTime(2026, 3, 1, 9),
+      updatedAt: DateTime(2026, 3, 1, 9, 30),
+    );
+
+    test('both exports write the dates in UTC', () {
+      for (final json in [
+        SongImportExportService.exportSongToJson(song),
+        SongImportExportService.exportRepertoireToJson([song]),
+      ]) {
+        final back = SongImportExportService.parseMultipleSongs(json).single;
+        expect(back.updatedAt.isUtc, isTrue);
+        expect(back.createdAt.isUtc, isTrue);
+        expect(back.updatedAt.isAtSameMomentAs(song.updatedAt), isTrue);
+        expect(back.createdAt.isAtSameMomentAs(song.createdAt), isTrue);
+      }
+    });
+
+    test('parsing tells which songs had no valid updatedAt', () {
+      final backup = SongImportExportService.parseBackup(
+        jsonEncode([
+          {'id': 'zoned', 'updatedAt': '2026-03-01T19:00:00+09:00'},
+          {'id': 'local', 'updatedAt': '2026-03-01T10:00:00'},
+          {'id': 'none'},
+          {'id': 'bad', 'updatedAt': 'yesterday'},
+          {'id': 'number', 'updatedAt': 3},
+        ]),
+      );
+
+      expect(
+        [for (final s in backup.songs) backup.undated.contains(s)],
+        [false, false, true, true, true],
+      );
+      expect(backup.songs[0].updatedAt, DateTime.utc(2026, 3, 1, 10));
+      expect(backup.songs[1].updatedAt.isUtc, isFalse);
+    });
+
+    test('what is left to save parses back with the same dates', () {
+      final backup = SongImportExportService.parseBackup(
+        jsonEncode([
+          {'id': 'zoned', 'updatedAt': '2026-03-01T10:00:00Z'},
+          {'id': 'local', 'updatedAt': '2026-03-01T10:00:00.000'},
+          {'id': 'none'},
+        ]),
+      );
+
+      final again = SongImportExportService.parseBackup(
+        SongImportExportService.exportRemainingToJson(
+          backup.songs,
+          backup.undated,
+        ),
+      );
+
+      expect(
+        [for (final s in again.songs) again.undated.contains(s)],
+        [false, false, true],
+      );
+      expect(again.songs[0].updatedAt, backup.songs[0].updatedAt);
+      expect(again.songs[1].updatedAt, backup.songs[1].updatedAt);
+      expect(again.songs[1].updatedAt.isUtc, isFalse);
+    });
+
+    test('sorts into new, mine and view-only, one per stored song', () {
+      final entries = SongImportExportService.sortImport(
+        [
+          song.copyWith(id: 'new'),
+          song.copyWith(id: 'mine', key: 'D'),
+          song.copyWith(id: 'theirs'),
+          song.copyWith(id: 'mine', key: 'E'),
+          // An id the stored song had before: the same song again.
+          song.copyWith(id: 'old-id', key: 'F'),
+        ],
+        {
+          'mine': song.copyWith(id: 'mine', ownerId: 'me'),
+          'old-id': song.copyWith(id: 'mine', ownerId: 'me'),
+          'theirs': song.copyWith(id: 'theirs', ownerId: 'them'),
+        },
+        'me',
+      );
+
+      expect(
+        [for (final e in entries) (e.toWrite.id, e.toWrite.key, e.kind)],
+        [
+          ('new', 'C', ImportKind.isNew),
+          ('mine', 'F', ImportKind.mine),
+          ('theirs', 'C', ImportKind.viewOnly),
+        ],
+      );
+    });
+
+    test('marks the newer copy', () {
+      final device = DateTime(2026, 3, 10, 12);
+      NewerCopy? of(DateTime file, {bool dated = true}) =>
+          SongImportExportService.newerCopy(
+            device: device,
+            file: file,
+            fileDated: dated,
+          );
+      final utc = device.toUtc();
+
+      expect(of(utc.add(const Duration(minutes: 1))), NewerCopy.file);
+      expect(of(utc.subtract(const Duration(minutes: 1))), NewerCopy.device);
+      expect(of(utc.add(const Duration(seconds: 59))), isNull);
+      expect(of(utc.add(const Duration(days: 1)), dated: false), isNull);
+      // A UTC+9 file, 30 minutes after the device's copy.
+      final zoned = utc
+          .add(const Duration(hours: 9, minutes: 30))
+          .toIso8601String()
+          .replaceFirst('Z', '+09:00');
+      expect(of(DateTime.parse(zoned)), NewerCopy.file);
+      // Without a time zone, only beyond 26 hours.
+      expect(of(device.add(const Duration(hours: 25))), isNull);
+      expect(of(device.subtract(const Duration(hours: 25))), isNull);
+      expect(of(device.add(const Duration(hours: 27))), NewerCopy.file);
+      expect(of(device.subtract(const Duration(hours: 27))), NewerCopy.device);
+    });
+  });
 }

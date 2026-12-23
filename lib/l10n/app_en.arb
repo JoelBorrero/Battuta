@@ -4410,5 +4410,93 @@
   "setlistGone": "This setlist no longer exists.",
   "@setlistGone": {
     "description": "A change was meant for a setlist that was deleted"
+  },
+  "importConflictTitle": "{count, plural, =1{1 song already exists} other{{count} songs already exist}}",
+  "@importConflictTitle": {
+    "description": "Title of the question before an import replaces songs",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importOnDevice": "On this device: {date}",
+  "@importOnDevice": {
+    "description": "Date of the stored copy of a song",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "importInFile": "In the file: {date}",
+  "@importInFile": {
+    "description": "Date of the imported copy of a song",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "importInFileNoDate": "In the file: no date",
+  "@importInFileNoDate": {
+    "description": "The imported copy of a song has no date"
+  },
+  "importNewer": "Newer",
+  "@importNewer": {
+    "description": "Mark on the later of the two copies of a song"
+  },
+  "importOthersHeader": "Belongs to someone else, won''t be changed",
+  "@importOthersHeader": {
+    "description": "Heading of the songs an import never replaces"
+  },
+  "importOnlyNew": "Import only the new ones ({count})",
+  "@importOnlyNew": {
+    "description": "Button: import without replacing anything",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importReplace": "Replace",
+  "@importReplace": {
+    "description": "Button: replace the stored songs"
+  },
+  "importedSong": "Successfully imported \"{title}\" to repertoire",
+  "@importedSong": {
+    "description": "Message after one song is imported",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "importedSongs": "Successfully imported {count} songs to repertoire",
+  "@importedSongs": {
+    "description": "Message after several songs are imported",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importSkippedOthers": "{count, plural, =1{1 song belongs to someone else and was skipped.} other{{count} songs belong to someone else and were skipped.}}",
+  "@importSkippedOthers": {
+    "description": "Part of the import message: songs that were not replaced",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importNothingOthers": "{count, plural, =1{Nothing was imported: the song belongs to someone else.} other{Nothing was imported: the {count} songs belong to someone else.}}",
+  "@importNothingOthers": {
+    "description": "Every song of the file belongs to somebody else",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

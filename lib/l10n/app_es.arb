@@ -1359,5 +1359,17 @@
   "removedFromSetlist": "Se quitó “{title}”",
   "songsRemoved": "{count, plural, =1{Se quitó 1 canción} other{Se quitaron {count} canciones}}",
   "undo": "Deshacer",
-  "setlistGone": "Esta lista ya no existe."
+  "setlistGone": "Esta lista ya no existe.",
+  "importConflictTitle": "{count, plural, =1{Ya existe 1 canción} other{Ya existen {count} canciones}}",
+  "importOnDevice": "En este dispositivo: {date}",
+  "importInFile": "En el archivo: {date}",
+  "importInFileNoDate": "En el archivo: sin fecha",
+  "importNewer": "Más reciente",
+  "importOthersHeader": "Es de otra persona, no se cambiará",
+  "importOnlyNew": "Importar solo las nuevas ({count})",
+  "importReplace": "Reemplazar",
+  "importedSong": "Se importó \"{title}\" al repertorio",
+  "importedSongs": "Se importaron {count} canciones al repertorio",
+  "importSkippedOthers": "{count, plural, =1{1 canción es de otra persona y se omitió.} other{{count} canciones son de otras personas y se omitieron.}}",
+  "importNothingOthers": "{count, plural, =1{No se importó nada: la canción es de otra persona.} other{No se importó nada: las {count} canciones son de otras personas.}}"
 }

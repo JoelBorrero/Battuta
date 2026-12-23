@@ -209,8 +209,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - Saving a second scan clears an earlier failed scan's Retry (`save_linked_song.dart:125`), so that scan must be
   photographed again. Close only the progress message, or keep failed scans until saved or dismissed.
 - The provider listener in `saveLinkedSong` is not pinned by a test.
-- **Owner question:** importing a JSON backup replaces the song with the same id without asking, even if the stored one
-  is newer. "Copy JSON" during a transposed preview also exports the shifted chords under the original id.
 - Song editor saves without `coverImagePath`; pass `_originalSong?.coverImagePath` before covers get a screen.
 - Scans keep only chords; their melody and lyrics are dropped (`Score.toSong()`).
 
@@ -287,3 +285,15 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - Undo tapped after signing out answers "This setlist no longer exists"; nothing is written.
 - No test pins that a refused edit in one setlist keeps the Undo of another (`setlist_detail_page.dart:108,110`).
 - **Owner, defaults to confirm:** 10 seconds for Undo; songs with unsent changes count in Versions; declined services count in Upcoming.
+
+## From 036: importing a backup asks first
+- A backup made before the first sign-in imports as duplicates: its songs still have the old ids.
+- A song deleted by a sync while the question is open comes back, even after "Import only the new ones": leave out the listed songs
+  for that answer (`song_import_modal.dart:542`).
+- A sync that writes a song between the last check and the import is overwritten without a question. Do the last read and the writes
+  in one transaction.
+- The import window overflows at 320 pt with 160% text on screens 568 to 640 pt high (older).
+- Tests: the "only the chords changed" test changes only the notes; nothing pins the comparison of view-only copies or the message for
+  songs hidden on this device.
+- Run `test/integration/song_sync_test.dart` on the local stack: the edit time of a pulled song is not proven end to end.
+- **Owner, defaults to confirm:** songs of others in a backup are skipped, not offered as my own copies; "Import only the new ones" stays.

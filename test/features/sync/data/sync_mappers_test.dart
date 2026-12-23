@@ -327,4 +327,22 @@ void main() {
       expect(i.isTombstone, isFalse);
     });
   });
+
+  test('a pulled song shows the time it was edited, not the server\'s', () {
+    final row = {
+      'id': 'v1',
+      'owner_id': 'me',
+      'created_at': '2026-01-01T00:00:00+00:00',
+      'edited_at': '2026-11-09T20:00:00+00:00',
+      'updated_at': '2026-11-10T09:00:00+00:00',
+    };
+
+    final c = songCompanionFromRemote(row, accountId: 'me');
+
+    expect(
+      c.updatedAt.value.isAtSameMomentAs(DateTime.utc(2026, 11, 9, 20)),
+      isTrue,
+    );
+    expect(c.remoteUpdatedAt.value, '2026-11-10T09:00:00.000Z');
+  });
 }

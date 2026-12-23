@@ -6,20 +6,26 @@
 /// 3. Paste plain text / ChordPro / JSON backup.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/localization/backend_error_messages.dart';
 import 'package:battuta/app/theme/app_theme.dart';
 import 'package:battuta/app/theme/battuta_brand.dart';
+import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/repertoire/data/datasources/song_url_import_service.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_score_mapper.dart';
 import 'package:battuta/features/repertoire/domain/services/song_import_export_service.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/import_conflict_dialog.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/save_linked_song.dart';
 import 'package:battuta/features/scanner/presentation/providers/scan_controller.dart';
 import 'package:battuta/features/scanner/presentation/widgets/scan_flow_modal.dart';
 import 'package:battuta/features/score/domain/entities/score.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,9 +88,13 @@ class _SongImportModalState extends ConsumerState<SongImportModal> {
   // ── Text / Backup Import State ──
   final TextEditingController _textController = TextEditingController();
   List<Song> _parsedSongs = [];
+
+  /// Those of [_parsedSongs] the file gave no date for.
+  Set<Song> _undatedSongs = Set.identity();
   bool _isJsonMode = false;
   bool _isImportingText = false;
   String? _textErrorMessage;
+  final _textErrorKey = GlobalKey();
 
   static const String _sampleLeadSheet = '''
 // Title: Amazing Grace
@@ -359,9 +369,10 @@ Unending [D]love amazing [G]grace
 
     try {
       final isJson = SongImportExportService.isJson(trimmed);
-      final songs = SongImportExportService.parseMultipleSongs(trimmed);
+      final backup = SongImportExportService.parseBackup(trimmed);
       setState(() {
-        _parsedSongs = songs;
+        _parsedSongs = backup.songs;
+        _undatedSongs = backup.undated;
         _isJsonMode = isJson;
         _textErrorMessage = null;
       });
@@ -404,23 +415,41 @@ Unending [D]love amazing [G]grace
     final l10n = AppLocalizations.of(context);
     final scaffoldMessenger = ScaffoldMessenger.of(context);
     final songs = _parsedSongs;
-    final count = songs.length;
+    final undated = _undatedSongs;
     final container = ProviderScope.containerOf(context);
     // Keeps the auto-disposed notifier alive until every song is written.
     final listener = container.listen(repertoireProvider, (_, _) {});
 
     try {
+      final approved = await _approveImport(
+        songs,
+        undated,
+        container: container,
+        messenger: scaffoldMessenger,
+        l10n: l10n,
+      );
+      if (approved == null) {
+        if (mounted) setState(() => _isImportingText = false);
+        return;
+      }
+      final toWrite = approved.songs;
+      final count = toWrite.length;
+      final skipped = approved.skippedOthers == 0
+          ? null
+          : _strings(l10n).importSkippedOthers(approved.skippedOthers);
       final result = await container
           .read(repertoireProvider.notifier)
-          .importSongs(songs);
+          .importSongs(toWrite);
       final open = mounted && isRouteCurrent(context);
       // Text changed while it was importing is not what was saved.
       bool unchanged() => identical(_parsedSongs, songs);
       if (result.failure case final failure?) {
         final reason = _failureMessage(l10n, failure);
-        final message =
-            l10n?.partialImportError(result.saved, count, reason) ??
-            'Saved ${result.saved} of $count songs. $reason';
+        final message = [
+          l10n?.partialImportError(result.saved, count, reason) ??
+              'Saved ${result.saved} of $count songs. $reason',
+          ?skipped,
+        ].join(' ');
         if (mounted) {
           setState(() {
             _isImportingText = false;
@@ -429,9 +458,11 @@ Unending [D]love amazing [G]grace
             // saved ones again.
             if (result.saved > 0 && unchanged()) {
               _parsedSongs = result.unsaved;
+              _undatedSongs = approved.undated;
               _textController.text =
-                  SongImportExportService.exportRepertoireToJson(
+                  SongImportExportService.exportRemainingToJson(
                     result.unsaved,
+                    approved.undated,
                   );
             }
           });
@@ -458,18 +489,163 @@ Unending [D]love amazing [G]grace
           }
         });
       }
+      final imported = count == 1
+          ? _strings(l10n).importedSong(toWrite.first.title)
+          : _strings(l10n).importedSongs(count);
       scaffoldMessenger.showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.stageGreen,
           content: Text(
-            count == 1
-                ? 'Successfully imported "${songs.first.title}" to repertoire'
-                : 'Successfully imported $count songs to repertoire',
+            skipped == null ? imported : '$imported. $skipped',
           ),
         ),
       );
     } finally {
       listener.close();
+    }
+  }
+
+  static AppLocalizations _strings(AppLocalizations? l10n) =>
+      l10n ?? lookupAppLocalizations(const Locale('en'));
+
+  /// What of [songs] may be written, asking first when songs of mine are
+  /// already stored. `null` when nothing may: cancelled, the window closed
+  /// meanwhile, nothing left to import or a song could not be read.
+  Future<({List<Song> songs, Set<Song> undated, int skippedOthers})?>
+  _approveImport(
+    List<Song> songs,
+    Set<Song> undated, {
+    required ProviderContainer container,
+    required ScaffoldMessengerState messenger,
+    required AppLocalizations? l10n,
+  }) async {
+    List<ImportEntry>? asked;
+    ImportChoice? choice;
+    while (true) {
+      final read = await _readImport(songs, container);
+      if (!mounted || !_isStillOpen(context)) return null;
+      final entries = read.entries;
+      if (entries == null) {
+        _stopImport(_failureMessage(l10n, read.failure!), messenger);
+        return null;
+      }
+      final mine = [
+        for (final e in entries)
+          if (e.kind == ImportKind.mine) e,
+      ];
+      final others = [
+        for (final e in entries)
+          if (e.kind == ImportKind.viewOnly) e,
+      ];
+      final newCount = entries.length - mine.length - others.length;
+      // Nothing changed since the question was shown: the answer holds.
+      final answered = asked != null && _sameStored(asked, entries);
+      if (answered || mine.isEmpty) {
+        final written = [
+          for (final e in entries)
+            if (e.kind == ImportKind.isNew ||
+                (e.kind == ImportKind.mine && choice == ImportChoice.replace))
+              e,
+        ];
+        if (written.isEmpty) {
+          if (others.isNotEmpty) {
+            _stopImport(
+              _strings(l10n).importNothingOthers(others.length),
+              messenger,
+            );
+          }
+          return null;
+        }
+        final toWrite = <Song>[];
+        final stillUndated = Set<Song>.identity();
+        for (final e in written) {
+          final song = e.toWrite;
+          toWrite.add(song);
+          if (undated.contains(e.file)) stillUndated.add(song);
+        }
+        return (
+          songs: toWrite,
+          undated: stillUndated,
+          skippedOthers: others.length,
+        );
+      }
+      choice = await ImportConflictDialog.show(
+        context,
+        rows: [
+          for (final e in mine)
+            ImportConflictRow(
+              title: e.stored!.song.title,
+              deviceDate: e.stored!.song.updatedAt,
+              fileDate: e.file.updatedAt,
+              fileDated: !undated.contains(e.file),
+            ),
+        ],
+        others: [for (final e in others) e.stored!.song.title],
+        newCount: newCount,
+      );
+      if (choice == null || !mounted || !_isStillOpen(context)) return null;
+      asked = entries;
+    }
+  }
+
+  /// The songs of the file against what is stored now, not against the list,
+  /// which can be old.
+  Future<({List<ImportEntry>? entries, Failure? failure})> _readImport(
+    List<Song> songs,
+    ProviderContainer container,
+  ) async {
+    final repository = container.read(songRepositoryProvider);
+    final stored = <String, Song>{};
+    Failure? failure;
+    for (final song in songs) {
+      (await repository.getSongById(song.id)).fold((f) {
+        if (f.errorCode != BackendErrorCode.versionNotFound) failure = f;
+      }, (found) => stored[song.id] = found);
+      if (failure != null) return (entries: null, failure: failure);
+    }
+    return (
+      entries: SongImportExportService.sortImport(
+        songs,
+        stored,
+        container.read(currentAccountIdProvider),
+      ),
+      failure: null,
+    );
+  }
+
+  /// Whether the stored songs, mine and of others, are those of the question.
+  static bool _sameStored(List<ImportEntry> before, List<ImportEntry> after) {
+    Map<String, StoredCopy> of(List<ImportEntry> entries, ImportKind kind) => {
+      for (final e in entries)
+        if (e.kind == kind) e.stored!.song.id: e.stored!,
+    };
+    return [ImportKind.mine, ImportKind.viewOnly].every(
+      (kind) => mapEquals(of(before, kind), of(after, kind)),
+    );
+  }
+
+  /// Unlike [isRouteCurrent], true under a dialog: the window is still there.
+  static bool _isStillOpen(BuildContext context) {
+    final route = ModalRoute.of(context);
+    if (route == null) return true;
+    return route.isActive && _isStillOpen(route.navigator!.context);
+  }
+
+  /// Says why nothing was imported; the pasted text stays.
+  void _stopImport(String message, ScaffoldMessengerState messenger) {
+    setState(() => _textErrorMessage = message);
+    // With large text the message starts below what shows of the window.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final box = _textErrorKey.currentContext;
+      if (box != null) unawaited(Scrollable.ensureVisible(box));
+    });
+    if (!isRouteCurrent(context)) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.stageRed,
+          content: Text(message),
+        ),
+      );
     }
   }
 
@@ -1132,6 +1308,7 @@ Unending [D]love amazing [G]grace
 
               if (_textErrorMessage != null)
                 Container(
+                  key: _textErrorKey,
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
