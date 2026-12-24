@@ -115,7 +115,7 @@ class OrgRepertoireView extends ConsumerWidget {
     Future<bool> stored() async =>
         (await songs.getSongById(versionId)).isRight();
 
-    final joined = ref.read(cloudSyncProvider).isSyncing;
+    final joined = sync.isRunning;
     var result = await sync.triggerSync();
     var found = await stored();
     // The joined sync may have started before the version was added.

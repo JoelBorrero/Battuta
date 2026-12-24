@@ -5,6 +5,7 @@
 library;
 
 import 'package:battuta/core/database/database_providers.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/sync/data/supabase_cloud_sync_service.dart';
@@ -66,30 +67,123 @@ final cloudSyncServiceProvider = Provider<CloudSyncService>((ref) {
   );
 });
 
-class CloudSyncNotifier extends Notifier<CloudSyncState> {
-  @override
-  CloudSyncState build() => const CloudSyncState();
+/// One sync that is running, or waiting for that of another account to end.
+class _Run {
+  _Run(this.account, this.series, {required this.quiet});
 
-  Future<CloudSyncResult>? _inFlight;
+  final String? account;
+
+  /// The series of tries its end counts for.
+  int series;
+
+  /// A try nobody asked for: it shows nothing until the server answers.
+  bool quiet;
+
+  late final Future<CloudSyncResult> result;
+}
+
+class CloudSyncNotifier extends Notifier<CloudSyncState> {
+  /// Repeats a sync that found no connection.
+  late QuietRetries _retries;
+  _Run? _inFlight;
+
+  @override
+  CloudSyncState build() {
+    final retries = _retries = QuietRetries(_retry);
+    ref
+      ..onDispose(retries.cancel)
+      ..listen(
+        currentUserProvider.select((user) => user?.id),
+        (_, _) => retries.cancel(),
+      );
+    return const CloudSyncState();
+  }
+
+  /// Whether a sync is running, quiet or not.
+  bool get isRunning => _inFlight != null;
+
+  String? get _account => ref.read(authRepositoryProvider).currentUser?.id;
+
+  /// The app went to the background: no quiet retry until [release].
+  void hold() => _retries.hold();
+
+  void release() => _retries.release();
 
   /// Runs a sync, or joins the one already running: a second trigger (rapid
   /// taps, a resume while syncing) waits for the same result instead of
-  /// reporting the service's "already active" refusal as an error.
+  /// reporting the service's "already active" refusal as an error. A run of
+  /// another account is waited for, not joined.
   Future<CloudSyncResult> triggerSync({String? teamId}) {
+    final account = _account;
+    final series = _retries.start();
     final running = _inFlight;
-    if (running != null) return running;
-    final run = _sync(teamId: teamId);
-    _inFlight = run;
-    return run.whenComplete(() => _inFlight = null);
+    if (running != null && running.account == account) {
+      running.series = series;
+      if (running.quiet) {
+        running.quiet = false;
+        state = state.copyWith(
+          status: CloudSyncStatus.syncing,
+          errorMessage: null,
+        );
+      }
+      return running.result;
+    }
+    return _start(
+      _Run(account, series, quiet: false),
+      teamId: teamId,
+      after: running?.result,
+    );
   }
 
-  Future<CloudSyncResult> _sync({String? teamId}) async {
+  void _retry(int series) {
+    if (_inFlight != null) return;
+    _start(_Run(_account, series, quiet: true)).ignore();
+  }
+
+  Future<CloudSyncResult> _start(
+    _Run run, {
+    String? teamId,
+    Future<CloudSyncResult>? after,
+  }) {
+    _inFlight = run;
+    Future<CloudSyncResult> execute() async {
+      try {
+        if (after != null) {
+          await after.then<void>((_) {}, onError: (_) {});
+        }
+        return await _sync(run, teamId: teamId);
+      } finally {
+        if (identical(_inFlight, run)) _inFlight = null;
+      }
+    }
+
+    return run.result = execute();
+  }
+
+  Future<CloudSyncResult> _sync(_Run run, {String? teamId}) async {
+    // Disposed while waiting for the run before.
+    if (!ref.mounted) return CloudSyncResult.offline();
     final service = ref.read(cloudSyncServiceProvider);
-    state = state.copyWith(status: CloudSyncStatus.syncing, errorMessage: null);
+    if (!run.quiet) {
+      state = state.copyWith(
+        status: CloudSyncStatus.syncing,
+        errorMessage: null,
+      );
+    }
 
     final renames = ref.read(appDatabaseProvider).renamedSongIds;
     final renamedBefore = Map.of(renames);
-    final result = await service.syncAll(teamId: teamId);
+    final result = await service.syncAll(
+      teamId: teamId,
+      onConnected: () {
+        if (!ref.mounted || !run.quiet) return;
+        state = state.copyWith(
+          status: CloudSyncStatus.syncing,
+          errorMessage: null,
+        );
+      },
+    );
+    if (!ref.mounted) return result;
 
     // Versions and setlists pulled from the backend appear in the lists, and
     // renamed songs under their new id, however the sync ended.
@@ -125,6 +219,7 @@ class CloudSyncNotifier extends Notifier<CloudSyncState> {
       );
     }
 
+    _retries.ended(run.series, result.connection);
     return result;
   }
 

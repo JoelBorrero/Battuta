@@ -20,7 +20,11 @@ abstract class CloudSyncService {
   /// offline result and leaves local data untouched.
   ///
   /// [teamId] is ignored (organizations are synced by their own data layer).
-  Future<CloudSyncResult> syncAll({String? teamId});
+  /// [onConnected] is called once the server answered the account check.
+  Future<CloudSyncResult> syncAll({
+    String? teamId,
+    void Function()? onConnected,
+  });
 
   /// Pushes the account's local changes to Supabase.
   Future<CloudSyncResult> pushLocalChanges();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:battuta/features/auth/data/active_account_guard.dart';
 import 'package:battuta/features/auth/domain/entities/user_profile.dart';
@@ -163,5 +164,26 @@ void main() {
 
     await tester.pump(const Duration(seconds: 10));
     expect(keep, isFalse);
+  });
+
+  test('a check that found no connection is not waited for again', () async {
+    for (final (error, secondRead) in [
+      (const SocketException('Connection refused') as Object, false),
+      (Exception('odd answer'), true),
+    ]) {
+      var reads = 0;
+      final guard = ActiveAccountGuard(
+        currentUserId: () => 'u1',
+        isUserGone: () async => false,
+        fetchProfile: () async {
+          reads++;
+          throw error;
+        },
+        signOut: () async {},
+      );
+      expect(await guard.enforce(), isTrue);
+      expect(await guard.enforce(waitAgain: false), isTrue);
+      expect(reads, secondRead ? 2 : 1, reason: '$error');
+    }
   });
 }

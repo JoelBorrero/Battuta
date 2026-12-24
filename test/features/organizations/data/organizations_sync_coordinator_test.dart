@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/core/services/backend_http_client.dart';
 import 'package:battuta/features/organizations/data/organization_repertoire_repository_impl.dart';
 import 'package:battuta/features/organizations/data/organization_repository_impl.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
@@ -17,6 +20,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import 'test_support.dart';
+
+class _CountingCoordinator extends OrganizationsSyncCoordinator {
+  _CountingCoordinator({
+    required super.session,
+    required super.cache,
+    required super.remote,
+    required super.organizations,
+    required super.schedules,
+  });
+
+  int refreshes = 0;
+
+  @override
+  Future<Failure?> refreshAll() {
+    refreshes++;
+    return super.refreshAll();
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -417,5 +438,164 @@ void main() {
       scopeId: 'oa',
     );
     expect(cached.single.title, 'Amazing Grace');
+  });
+
+  group('without a connection', () {
+    const lost = SocketException('Connection refused');
+
+    /// Waits until [reached]; the quiet tries come 1, 2 and 4 s apart.
+    Future<void> until(bool Function() reached) async {
+      while (!reached()) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    test('offline at the second organization asks nothing more', () async {
+      stubRemoteFor([orgA, orgB]);
+      final asked = <String>[];
+      when(() => remote.fetchMembers(any())).thenAnswer((invocation) async {
+        final org = invocation.positionalArguments.first as String;
+        asked.add(org);
+        if (org == 'ob') throw lost;
+        return [];
+      });
+
+      final failure = await coordinator.refreshAll();
+
+      expect(failure?.errorCode, BackendErrorCode.offline);
+      expect(asked, ['oa', 'ob']);
+      verify(() => remote.fetchBands('oa')).called(1);
+      verifyNever(() => remote.fetchBands('ob'));
+      verifyNever(() => schedulesRemote.fetchEvents(any()));
+    });
+
+    test('offline in a schedule stops too', () async {
+      stubRemoteFor([orgA, orgB]);
+      when(() => schedulesRemote.fetchEvents(any()))
+          .thenAnswer((_) async => throw lost);
+
+      final failure = await coordinator.refreshAll();
+
+      expect(failure?.errorCode, BackendErrorCode.offline);
+      verify(() => schedulesRemote.fetchEvents(any())).called(1);
+    });
+
+    test('a permission error only costs its own step', () async {
+      stubRemoteFor([orgA, orgB]);
+      when(() => remote.fetchMembers(any())).thenAnswer(
+        (_) async => throw BackendErrorCode.permissionDenied.failure(),
+      );
+
+      expect(await coordinator.refreshAll(), isNull);
+      verify(() => remote.fetchBands(any())).called(2);
+      verify(() => schedulesRemote.fetchEvents(any())).called(2);
+    });
+
+    test('the first read offline, then online with no resync: all are '
+        'refreshed', () async {
+      var online = false;
+      when(() => remote.myOrganizations(includeArchived: true))
+          .thenAnswer((_) async => online ? [orgA, orgB] : throw lost);
+
+      var events = 0;
+      when(() => schedulesRemote.fetchEvents(any())).thenAnswer((_) async {
+        events++;
+        return [];
+      });
+      await coordinator.start();
+      expect(await orgIds('a'), isEmpty);
+
+      online = true;
+      await until(() => events == 2);
+      expect(await orgIds('a'), ['oa', 'ob']);
+    });
+
+    test('a resync during a quiet refresh that then succeeds: the new '
+        'refresh, if lost, is still repeated', () async {
+      var reads = 0;
+      final quiet = Completer<List<Organization>>();
+      when(() => remote.myOrganizations(includeArchived: true)).thenAnswer((_) {
+        reads++;
+        return switch (reads) {
+          // The start, and the refresh of the resync.
+          1 || 3 => Future.error(lost),
+          2 => quiet.future,
+          _ => Future.value([orgA]),
+        };
+      });
+
+      await coordinator.start();
+      await until(() => reads == 2);
+      changes.add(const BackendChange.resync());
+      quiet.complete([orgA]);
+      await until(() => reads == 4);
+    });
+
+    test('a refresh that timed out waits longer than a lost one', () async {
+      var reads = 0;
+      when(() => remote.myOrganizations(includeArchived: true))
+          .thenAnswer((_) async {
+            reads++;
+            throw NoConnectionException('silent', null, true);
+          });
+      await coordinator.start();
+      // Longer than the first wait after a lost connection.
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+      expect(reads, 1);
+    });
+
+    test('a sign-out or another account drops the waiting refresh', () async {
+      /// Longer than the first wait of a series: only an absence is waited for.
+      Future<void> pastTheFirstWait() =>
+          Future<void>.delayed(const Duration(milliseconds: 1300));
+      final reads = <String?>[];
+      when(() => remote.myOrganizations(includeArchived: true))
+          .thenAnswer((_) async {
+            reads.add(session.userId);
+            if (session.userId == 'a') throw lost;
+            return [orgB];
+          });
+      final counting = _CountingCoordinator(
+        session: session,
+        cache: cache,
+        remote: remote,
+        organizations: coordinator.organizations,
+        schedules: coordinator.schedules,
+      );
+      addTearDown(counting.stop);
+
+      await counting.start();
+      session.signIn(null);
+      await pastTheFirstWait();
+      // Nobody signed in reads nothing anyway: count the refreshes themselves.
+      expect(counting.refreshes, 1);
+
+      session.signIn('a');
+      await until(() => reads.length == 2);
+      session.signIn('b');
+      await until(() => reads.length == 3);
+      await pastTheFirstWait();
+      expect(reads, ['a', 'a', 'b']);
+      expect(counting.refreshes, 3);
+    });
+
+    test('a resync tells first that the connection is back', () async {
+      final log = <String>[];
+      when(() => remote.myOrganizations(includeArchived: true))
+          .thenAnswer((_) async {
+            log.add('refresh');
+            return [orgA];
+          });
+      final told = OrganizationsSyncCoordinator(
+        session: session,
+        cache: cache,
+        remote: remote,
+        organizations: coordinator.organizations,
+        schedules: coordinator.schedules,
+        onReconnected: () => log.add('reconnected'),
+      );
+      await told.applyChange(const BackendChange.resync());
+      expect(log, ['reconnected', 'refresh']);
+    });
   });
 }

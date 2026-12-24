@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:battuta/core/services/backend_http_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -23,6 +24,9 @@ class FakeSyncBackend extends http.BaseClient {
 
   /// False: every request fails like in Airplane Mode.
   bool online = true;
+
+  /// How a request fails while not [online].
+  SocketException noConnection = const SocketException('Failed host lookup');
 
   /// The signed-in user's profile row; null when the account is gone.
   Map<String, Object?>? profile;
@@ -103,7 +107,7 @@ class FakeSyncBackend extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests++;
-    if (!online) throw const SocketException('Failed host lookup');
+    if (!online) throw noConnection;
     final name = request.url.pathSegments.last;
     final rpc = request.url.pathSegments.contains('rpc');
     await onRequest?.call(request.method, name, request.url);
@@ -112,7 +116,14 @@ class FakeSyncBackend extends http.BaseClient {
       if (name == 'user') userReads++;
       final (status, body) =
           await authAnswer?.call(name) ??
-          (name == 'logout' ? (204, '') : (200, jsonEncode(_user(userId))));
+          switch (name) {
+            'logout' => (204, ''),
+            'token' => (
+              200,
+              jsonEncode(sessionJson(userId, const Duration(hours: 1))),
+            ),
+            _ => (200, jsonEncode(_user(userId))),
+          };
       return http.StreamedResponse(
         Stream.value(utf8.encode(body)),
         status,
@@ -214,29 +225,47 @@ Map<String, Object?> _user(String id) => {
   'created_at': '2026-01-01T00:00:00Z',
 };
 
-/// A client with a restored session of [userId] that talks to [server].
+/// A session of [userId] whose token runs out in [left].
+Map<String, Object?> sessionJson(String userId, Duration left) {
+  final exp = DateTime.now().add(left).millisecondsSinceEpoch ~/ 1000;
+  return {
+    'access_token': _jwt(userId, exp),
+    'token_type': 'bearer',
+    'expires_in': 3600,
+    'expires_at': exp,
+    'refresh_token': 'refresh',
+    'user': _user(userId),
+  };
+}
+
+/// A client with a restored session of [userId] that talks to [server], behind
+/// the app's own HTTP client (without the pause before a second try).
+///
+/// With [expired] the token has already run out: the SDK renews it before it
+/// sends anything.
 Future<SupabaseClient> signedInClient(
   String userId,
-  http.BaseClient server,
-) async {
+  http.BaseClient server, {
+  bool expired = false,
+}) async {
+  final backend = BackendHttpClient(
+    inner: server,
+    limits: const BackendLimits(retryDelay: Duration.zero),
+  );
   final client = SupabaseClient(
     'http://localhost:54321',
     'anon',
-    httpClient: server,
+    httpClient: backend,
     authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
   );
-  final exp =
-      DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
-      1000;
+  backendHttpClients[client] = backend;
   await client.auth.recoverSession(
-    jsonEncode({
-      'access_token': _jwt(userId, exp),
-      'token_type': 'bearer',
-      'expires_in': 3600,
-      'expires_at': exp,
-      'refresh_token': 'refresh',
-      'user': _user(userId),
-    }),
+    jsonEncode(sessionJson(userId, const Duration(hours: 1))),
   );
+  if (expired) {
+    // As if the hour had passed; only the fields gotrue reads change.
+    client.auth.currentSession!.expiresAt =
+        sessionJson(userId, const Duration(hours: -1))['expires_at']! as int;
+  }
   return client;
 }

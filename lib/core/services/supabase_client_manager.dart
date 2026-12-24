@@ -5,6 +5,7 @@
 /// during application startup.
 library;
 
+import 'package:battuta/core/services/backend_http_client.dart';
 import 'package:battuta/core/services/supabase_config_service.dart';
 import 'package:battuta/core/utils/logger.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -75,13 +76,16 @@ class SupabaseClientManager {
         return false;
       }
 
-      await Supabase.initialize(
+      final httpClient = BackendHttpClient();
+      final supabase = await Supabase.initialize(
         url: url,
+        httpClient: httpClient,
         // ignore: deprecated_member_use
         anonKey: anonKey,
         authOptions: const FlutterAuthClientOptions(autoRefreshToken: true),
       );
 
+      backendHttpClients[supabase.client] ??= httpClient;
       _initialized = true;
       _globalInitialized = true;
       _activeUrl ??= url;

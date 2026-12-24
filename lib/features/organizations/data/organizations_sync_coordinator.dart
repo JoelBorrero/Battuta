@@ -9,6 +9,8 @@ library;
 import 'dart:async';
 
 import 'package:battuta/core/errors/backend_error_code.dart';
+import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/organizations/data/backend_gateway.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/organizations/data/organizations_remote_data_source.dart';
@@ -29,6 +31,7 @@ class OrganizationsSyncCoordinator {
     required this.organizations,
     required this.schedules,
     this.repertoire,
+    this.onReconnected,
   });
 
   final AccountSession session;
@@ -40,6 +43,15 @@ class OrganizationsSyncCoordinator {
   /// Keeps the cached repertoire of each organization fresh (optional).
   final OrganizationRepertoireRepository? repertoire;
 
+  /// Called when realtime is connected again, before the refresh.
+  final void Function()? onReconnected;
+
+  /// Repeats a refresh that found no connection.
+  late final QuietRetries _retries = QuietRetries(
+    (series) => _enqueue(() => _tryRefresh(series)),
+  );
+  bool _stopped = false;
+
   StreamSubscription<String?>? _sessionSub;
   StreamSubscription<BackendChange>? _changesSub;
   String? _activeAccount;
@@ -48,17 +60,27 @@ class OrganizationsSyncCoordinator {
   /// Starts following the session. Safe to call more than once.
   Future<void> start() async {
     if (_sessionSub != null) return;
-    _sessionSub = session.userIdChanges.listen(
-      (id) => _enqueue(() => _onAccountChanged(id)),
-    );
+    _stopped = false;
+    _sessionSub = session.userIdChanges.listen((id) {
+      // At once, not in the queue: a try may be running there.
+      if (id != _activeAccount) _retries.cancel();
+      _enqueue(() => _onAccountChanged(id));
+    });
     await _enqueue(() => _onAccountChanged(session.userId));
   }
 
   Future<void> stop() async {
+    _stopped = true;
+    _retries.cancel();
     await _sessionSub?.cancel();
     _sessionSub = null;
     await _stopRealtime();
   }
+
+  /// The app went to the background: no quiet refresh until [release].
+  void hold() => _retries.hold();
+
+  void release() => _retries.release();
 
   /// Serializes work so quick account switches never interleave.
   Future<void> _enqueue(Future<void> Function() task) {
@@ -74,22 +96,47 @@ class OrganizationsSyncCoordinator {
     await cache.clearAllExcept(accountId);
     if (accountId == null) return;
     _startRealtime();
-    await refreshAll();
+    await _refresh();
   }
 
-  Future<void> refreshAll() async {
-    await organizations.refreshAll();
+  /// A refresh that starts its own series of tries.
+  Future<void> _refresh() async {
+    if (_stopped) return;
+    await _tryRefresh(_retries.start());
+  }
+
+  Future<void> _tryRefresh(int series) async {
+    // A newer refresh, or a sign-out, took over.
+    if (series != _retries.series) return;
+    final failure = await refreshAll();
+    _retries.ended(series, switch (failure) {
+      null => null,
+      ServerFailure(timedOut: true) => ConnectionLoss.timedOut,
+      _ => ConnectionLoss.lost,
+    });
+  }
+
+  /// Refreshes everything, stopping at the first step that finds no
+  /// connection; returns that failure.
+  Future<Failure?> refreshAll() async {
+    final all = (await organizations.refreshAll()).offlineFailure;
+    if (all != null) return all;
     final accountId = session.userId;
-    if (accountId == null) return;
+    if (accountId == null) return null;
     final orgs = await cache.read(
       accountId,
       CacheKind.organization,
       Organization.fromJson,
     );
     for (final org in orgs) {
-      await schedules.refreshOrganization(org.id);
-      await repertoire?.refreshRepertoire(org.id);
+      final events = (await schedules.refreshOrganization(org.id))
+          .offlineFailure;
+      if (events != null) return events;
+      final songs = (await repertoire?.refreshRepertoire(org.id))
+          ?.offlineFailure;
+      if (songs != null) return songs;
     }
+    return null;
   }
 
   void _startRealtime() {
@@ -124,7 +171,8 @@ class OrganizationsSyncCoordinator {
     final me = session.userId;
     if (me == null) return;
     if (change.type == BackendChangeType.resync) {
-      await refreshAll();
+      onReconnected?.call();
+      await _refresh();
       return;
     }
     final isDelete = change.type == BackendChangeType.delete;

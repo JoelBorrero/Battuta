@@ -69,10 +69,14 @@ final class ServerFailure extends Failure {
     super.stackTrace,
     super.errorCode,
     this.statusCode,
+    this.timedOut = false,
   });
 
   /// The HTTP status code, if available.
   final int? statusCode;
+
+  /// The connection was not refused but hung until a time limit.
+  final bool timedOut;
 }
 
 /// A failure reading from or writing to a local cache / database.

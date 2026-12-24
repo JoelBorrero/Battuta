@@ -17,6 +17,7 @@ import 'package:battuta/features/organizations/domain/repositories/account_sessi
 import 'package:battuta/features/organizations/domain/repositories/organization_repertoire_repository.dart';
 import 'package:battuta/features/organizations/domain/repositories/organization_repository.dart';
 import 'package:battuta/features/organizations/domain/repositories/schedule_repository.dart';
+import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The data layer only ends a session for a deactivated account, so the
@@ -117,6 +118,11 @@ final organizationsSyncCoordinatorProvider =
         organizations: ref.watch(organizationRepositoryProvider),
         schedules: ref.watch(scheduleRepositoryProvider),
         repertoire: ref.watch(organizationRepertoireRepositoryProvider),
+        // A sync that found no connection is run again once there is one.
+        onReconnected: () {
+          if (!ref.read(cloudSyncProvider).isOffline) return;
+          ref.read(cloudSyncProvider.notifier).triggerSync().ignore();
+        },
       );
       ref.onDispose(coordinator.stop);
       return coordinator;

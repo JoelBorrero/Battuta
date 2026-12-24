@@ -62,12 +62,13 @@ class _App {
   static Future<_App> start({
     void Function(FakeSyncBackend server)? server,
     bool signedIn = true,
+    bool expired = false,
     bool lifecycle = true,
   }) async {
     final backend = FakeSyncBackend(_me);
     server?.call(backend);
     final client = signedIn
-        ? await signedInClient(_me, backend)
+        ? await signedInClient(_me, backend, expired: expired)
         : SupabaseClient(
             'http://localhost:54321',
             'anon',
@@ -400,6 +401,26 @@ void main() {
       await app.disposeOn(tester);
     });
 
+    testWidgets('a silent server and an expired token keep the session', (
+      tester,
+    ) async {
+      final app = await _App.start(
+        server: (s) => s.onRequest = (_, _, _) => Completer<void>().future,
+        expired: true,
+      );
+      // Past the account check, the probe and the renewal.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(seconds: 20));
+      expect(app.userId, _me);
+      expect(app.notice, isNull);
+      expect(app.syncStatus, CloudSyncStatus.offline);
+
+      // The network is back, so that gotrue stops trying to renew.
+      app.server.onRequest = null;
+      await tester.pump(const Duration(minutes: 1));
+      await app.disposeOn(tester);
+    });
+
     testWidgets('a late answer alone does nothing', (tester) async {
       late Completer<void> held;
       final app = await _App.start(
@@ -418,6 +439,19 @@ void main() {
       expect(app.notice, isNull);
       expect(app.server.userReads, 0);
       await app.disposeOn(tester);
+    });
+
+    test('offline with an expired token keeps the session', () async {
+      final app = await _App.start(
+        server: (s) => s.online = false,
+        expired: true,
+      );
+      addTearDown(app.dispose);
+      while (app.syncStatus != CloudSyncStatus.offline) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(app.userId, _me);
+      expect(app.notice, isNull);
     });
 
     test('another user signing in while it waits stays, and nothing starts '

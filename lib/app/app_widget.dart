@@ -14,6 +14,8 @@ import 'package:battuta/app/routes/deep_links.dart';
 import 'package:battuta/app/theme/app_theme.dart';
 import 'package:battuta/app/theme/theme_provider.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
+import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
+import 'package:battuta/features/sync/presentation/providers/cloud_sync_provider.dart';
 import 'package:battuta/features/sync/presentation/providers/live_sync_provider.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +62,22 @@ class _BattutaAppState extends ConsumerState<BattutaApp>
     if (state == AppLifecycleState.resumed &&
         ref.exists(liveSyncControllerProvider)) {
       ref.read(liveSyncControllerProvider.notifier).ensureHosting();
+    }
+    // Quiet retries wait while the app is in the background.
+    if (state == AppLifecycleState.paused) {
+      if (ref.exists(cloudSyncProvider)) {
+        ref.read(cloudSyncProvider.notifier).hold();
+      }
+      if (ref.exists(organizationsSyncCoordinatorProvider)) {
+        ref.read(organizationsSyncCoordinatorProvider).hold();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (ref.exists(cloudSyncProvider)) {
+        ref.read(cloudSyncProvider.notifier).release();
+      }
+      if (ref.exists(organizationsSyncCoordinatorProvider)) {
+        ref.read(organizationsSyncCoordinatorProvider).release();
+      }
     }
   }
 

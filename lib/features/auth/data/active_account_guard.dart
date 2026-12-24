@@ -6,7 +6,9 @@
 /// must end those sessions itself.
 library;
 
+import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/features/auth/domain/entities/user_profile.dart';
+import 'package:battuta/features/organizations/data/backend_gateway.dart';
 
 class ActiveAccountGuard {
   ActiveAccountGuard({
@@ -39,7 +41,8 @@ class ActiveAccountGuard {
 
   (String, Future<bool>)? _running;
 
-  /// The account whose last check got no answer in time.
+  /// The account whose last check got no answer: none in time, or no
+  /// connection.
   String? _unanswered;
 
   /// Returns `false` (after signing out) when the profile is deactivated, or
@@ -83,9 +86,14 @@ class ActiveAccountGuard {
         keep = false;
         tell?.call();
         await signOut();
-      } catch (_) {
+      } catch (e) {
         // Can't tell. After a failed sign-out the caller still treats the
         // account as signed out.
+        if (keep &&
+            !stale() &&
+            mapBackendError(e).errorCode == BackendErrorCode.offline) {
+          _unanswered = userId;
+        }
       }
       return keep;
     }

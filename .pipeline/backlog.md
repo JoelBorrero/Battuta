@@ -345,3 +345,10 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - From part 3: at 320 pt with large text the last lines of two notes questions need a scroll inside the dialog.
 - Older, from 034: after "Continue offline", if the session ends on a song opened from the scanner or the inbox, Back returns to the same song and
   the message never shows; the tabs still work.
+
+## From 039: noticing quickly that there is no internet
+- From part 1: rules no test protects: `onConnected` called by the real sync service, a limited write really aborted, the 8 s connect limit and
+  keepalive in `backendIoHttpClient`, `cancel` passed on, the coordinator's `hold`, its cancel on `stop`, `_stopped` and the old-series check, and
+  `ref.mounted` after waiting for another account's run.
+- From part 1: a sign-in renewal the server answers after more than 15 s never succeeds; the app stays offline, the session stays safe.
+- Older: `device_preferences_test.dart` waits a fixed 300 ms for reads that need at least 250 ms, so it can fail on a busy computer.

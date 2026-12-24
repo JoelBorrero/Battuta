@@ -4,6 +4,7 @@
 /// the local Drift SQLite database and Supabase.
 library;
 
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:equatable/equatable.dart';
 
 class CloudSyncResult extends Equatable {
@@ -14,6 +15,7 @@ class CloudSyncResult extends Equatable {
     required this.pulledCount,
     this.errorMessage,
     this.accountUnavailable = false,
+    this.connection,
     required this.timestamp,
   });
 
@@ -33,8 +35,13 @@ class CloudSyncResult extends Equatable {
   }
 
   /// App is in Airplane Mode or offline without network connectivity.
-  factory CloudSyncResult.offline({String? reason, DateTime? timestamp}) {
+  factory CloudSyncResult.offline({
+    String? reason,
+    ConnectionLoss? connection,
+    DateTime? timestamp,
+  }) {
     return CloudSyncResult(
+      connection: connection,
       isSuccess: false,
       isOffline: true,
       pushedCount: 0,
@@ -71,6 +78,10 @@ class CloudSyncResult extends Equatable {
   /// The run stopped because the server has no active account for the session.
   final bool accountUnavailable;
 
+  /// How the connection failed; `null` when none was tried (not configured,
+  /// signed out).
+  final ConnectionLoss? connection;
+
   int get totalAffected => pushedCount + pulledCount;
 
   @override
@@ -81,6 +92,7 @@ class CloudSyncResult extends Equatable {
     pulledCount,
     errorMessage,
     accountUnavailable,
+    connection,
     timestamp,
   ];
 }

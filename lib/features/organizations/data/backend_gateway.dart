@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/core/services/backend_http_client.dart';
+import 'package:fpdart/fpdart.dart' show Either;
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' as supa;
 
@@ -44,6 +46,21 @@ Failure mapBackendError(Object error, [StackTrace? stackTrace]) {
     return ServerFailure(
       message: error.message,
       statusCode: status,
+      stackTrace: stackTrace,
+    );
+  }
+  if (error is NoConnectionException) {
+    return ServerFailure(
+      message: 'No connection to the server.',
+      errorCode: BackendErrorCode.offline,
+      timedOut: error.timedOut,
+      stackTrace: stackTrace,
+    );
+  }
+  // Without a status no server answered, whatever the text says.
+  if (error is supa.AuthRetryableFetchException && error.statusCode == null) {
+    return BackendErrorCode.offline.failure(
+      message: 'No connection to the server.',
       stackTrace: stackTrace,
     );
   }
@@ -86,6 +103,50 @@ bool _isConnectivityError(Object error) =>
     error is HandshakeException ||
     error is supa.AuthRetryableFetchException;
 
+extension OfflineResult<T> on Either<Failure, T> {
+  /// The failure, when it is that there was no connection.
+  Failure? get offlineFailure => fold(
+    (failure) => failure.errorCode == BackendErrorCode.offline ? failure : null,
+    (_) => null,
+  );
+}
+
+/// Waits for the sign-in token to be renewed, when it expired, before anything
+/// is sent with it.
+///
+/// Without a connection the SDK tries to renew for many seconds, so a probe of
+/// the server runs beside the renewal and only its failure ends the wait. The
+/// renewal itself goes on undisturbed, and `/token` is never asked an extra
+/// time.
+Future<void> ensureFreshSession(supa.SupabaseClient client) async {
+  if (client.auth.currentSession?.isExpired != true) return;
+  final renewal = client.auth.getSession();
+  final http = backendHttpClients[client];
+  if (http == null) {
+    await renewal;
+    return;
+  }
+  // Any status is an answer, so no key is needed.
+  final probe = http.probe(
+    Uri.parse(
+      client.rest.url.replaceFirst(RegExp(r'/rest/v1$'), '/auth/v1/health'),
+    ),
+  )..ignore();
+  final unreachable = Completer<void>();
+  probe.then<void>(
+    (_) {},
+    onError: (Object e, StackTrace st) => unreachable.completeError(e, st),
+  );
+  try {
+    await Future.any<void>([renewal, unreachable.future]);
+  } on supa.AuthRetryableFetchException catch (e) {
+    if (e.statusCode != null) rethrow;
+    // The probe says whether it was lost or timed out; gotrue does not.
+    await probe;
+    rethrow;
+  }
+}
+
 /// Base class of the Supabase data sources.
 abstract class SupabaseGateway {
   SupabaseGateway(this.clientProvider);
@@ -107,6 +168,7 @@ abstract class SupabaseGateway {
       );
     }
     try {
+      await ensureFreshSession(client);
       return await action(client);
     } catch (e, st) {
       throw mapBackendError(e, st);
@@ -130,6 +192,11 @@ abstract class SupabaseGateway {
       throw BackendErrorCode.notSignedIn.failure(message: 'Sign in first.');
     }
     try {
+      await ensureFreshSession(client);
+      // Signed out, or another account, while waiting: send nothing.
+      if (client.auth.currentUser?.id != userId) {
+        throw BackendErrorCode.notSignedIn.failure(message: 'Sign in first.');
+      }
       return await action(client, userId);
     } catch (e, st) {
       throw mapBackendError(e, st);

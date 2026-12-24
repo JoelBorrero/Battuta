@@ -4,6 +4,7 @@ import 'package:battuta/app/design_system/design_system.dart';
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/organizations/domain/entities/organization.dart';
 import 'package:battuta/features/organizations/domain/entities/repertoire.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
@@ -66,7 +67,10 @@ class _ScriptedSync extends FakeCloudSyncService {
   final Future<CloudSyncResult> Function(int run) onSync;
 
   @override
-  Future<CloudSyncResult> syncAll({String? teamId}) => onSync(++syncs);
+  Future<CloudSyncResult> syncAll({
+    String? teamId,
+    void Function()? onConnected,
+  }) => onSync(++syncs);
 }
 
 /// Songs whose list can be held back, as during a reload.
@@ -500,6 +504,34 @@ void main() {
         expect(find.text('viewer:v1'), findsOneWidget);
       });
     }
+
+    testWidgets('runs once more when the sync it joined was a quiet retry', (
+      tester,
+    ) async {
+      final quiet = Completer<CloudSyncResult>();
+      final sync = await pumpRouted(tester, (run) async {
+        if (run == 1) {
+          return CloudSyncResult.offline(connection: ConnectionLoss.lost);
+        }
+        if (run == 2) return quiet.future;
+        await songs.saveSong(pulled);
+        return success;
+      });
+      unawaited(
+        container(tester).read(cloudSyncProvider.notifier).triggerSync(),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(sync.syncs, 2);
+      expect(container(tester).read(cloudSyncProvider).isSyncing, isFalse);
+
+      await tester.tap(find.text('Amazing Grace'));
+      await tester.pump();
+      quiet.complete(success);
+      await tester.pumpAndSettle();
+
+      expect(sync.syncs, 3);
+      expect(find.text('viewer:v1'), findsOneWidget);
+    });
 
     testWidgets('does not run again when the joined sync ended offline', (
       tester,

@@ -7,6 +7,7 @@ library;
 import 'package:battuta/core/services/supabase_client_manager.dart';
 import 'package:battuta/core/utils/logger.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
+import 'package:battuta/features/organizations/data/backend_gateway.dart';
 import 'package:battuta/features/workspace/domain/entities/workspace_usage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -50,7 +51,11 @@ class WorkspaceUsageNotifier extends AsyncNotifier<WorkspaceUsage> {
       return base;
     }
 
+    final userId = client.auth.currentUser!.id;
     try {
+      await ensureFreshSession(client);
+      // Signed out, or another account, while waiting: send nothing.
+      if (client.auth.currentUser?.id != userId) return base;
       final usageRes = await client
           .from('workspace_usage')
           .select()
@@ -88,7 +93,10 @@ class WorkspaceUsageNotifier extends AsyncNotifier<WorkspaceUsage> {
     final client = ref.read(supabaseClientManagerProvider).client;
     if (client == null || client.auth.currentUser == null) return;
 
+    final userId = client.auth.currentUser!.id;
     try {
+      await ensureFreshSession(client);
+      if (client.auth.currentUser?.id != userId) return;
       await client.rpc(
         'record_gemini_scan_usage',
         params: {

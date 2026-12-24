@@ -6,6 +6,7 @@ import 'package:battuta/app/routes/deep_links.dart';
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/platform/screen_wake_lock.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/auth/presentation/providers/app_entry_provider.dart';
 import 'package:battuta/features/auth/presentation/providers/auth_provider.dart';
 import 'package:battuta/features/organizations/data/organizations_sync_coordinator.dart';
@@ -32,16 +33,27 @@ import 'memory_storage.dart';
 /// Counts how often the data layer is started.
 class FakeCoordinator extends Fake implements OrganizationsSyncCoordinator {
   int starts = 0;
+  int holds = 0;
+  int releases = 0;
 
   @override
   Future<void> start() async => starts++;
 
   @override
   Future<void> stop() async {}
+
+  @override
+  void hold() => holds++;
+
+  @override
+  void release() => releases++;
 }
 
 class FakeCloudSyncService implements CloudSyncService {
   int syncs = 0;
+
+  /// How the connection fails; `null` starts no quiet retry.
+  ConnectionLoss? connection;
 
   @override
   bool get isSyncing => false;
@@ -50,9 +62,12 @@ class FakeCloudSyncService implements CloudSyncService {
   DateTime? get lastSyncedAt => null;
 
   @override
-  Future<CloudSyncResult> syncAll({String? teamId}) async {
+  Future<CloudSyncResult> syncAll({
+    String? teamId,
+    void Function()? onConnected,
+  }) async {
     syncs++;
-    return CloudSyncResult.offline(reason: 'test');
+    return CloudSyncResult.offline(reason: 'test', connection: connection);
   }
 
   @override

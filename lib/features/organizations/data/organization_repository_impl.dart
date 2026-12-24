@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:battuta/features/auth/domain/entities/user_profile.dart';
+import 'package:battuta/features/organizations/data/backend_gateway.dart';
 import 'package:battuta/features/organizations/data/cached_repository_support.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/organizations/data/organizations_remote_data_source.dart';
@@ -718,8 +719,18 @@ class OrganizationRepositoryImpl
   Future<Result<Unit>> refreshAll() async {
     final orgs = await refreshOrganizations();
     if (orgs.isLeft()) return orgs;
-    await refreshMyInvitations();
-    await refreshNotifications();
+    // Without a connection nothing more is asked; other failures only cost
+    // their own step.
+    Result<Unit>? offline;
+    Future<bool> lost(Future<Result<Unit>> Function() step) async {
+      final result = await step();
+      if (result.offlineFailure == null) return false;
+      offline = result;
+      return true;
+    }
+
+    if (await lost(refreshMyInvitations)) return offline!;
+    if (await lost(refreshNotifications)) return offline!;
     final accountId = session.userId;
     if (accountId == null) return orgs;
     final cached = await cache.read(
@@ -728,11 +739,15 @@ class OrganizationRepositoryImpl
       Organization.fromJson,
     );
     for (final org in cached) {
-      await refreshMembers(org.id);
-      await refreshBands(org.id);
-      await refreshInvitations(org.id);
-      await refreshArchiveRequest(org.id);
-      if (org.isAdmin) await refreshInviteLinks(org.id);
+      for (final step in [
+        refreshMembers,
+        refreshBands,
+        refreshInvitations,
+        refreshArchiveRequest,
+        if (org.isAdmin) refreshInviteLinks,
+      ]) {
+        if (await lost(() => step(org.id))) return offline!;
+      }
     }
     return orgs;
   }

@@ -18,6 +18,7 @@ import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/core/services/supabase_client_manager.dart';
 import 'package:battuta/core/utils/logger.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/organizations/data/backend_gateway.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:battuta/features/sync/data/scores_sync.dart';
@@ -59,8 +60,11 @@ class SupabaseCloudSyncService implements CloudSyncService {
       _clientProvider != null ? _clientProvider() : clientManager.client;
 
   @override
-  Future<CloudSyncResult> syncAll({String? teamId}) {
-    return _run(push: true, pull: true);
+  Future<CloudSyncResult> syncAll({
+    String? teamId,
+    void Function()? onConnected,
+  }) {
+    return _run(push: true, pull: true, onConnected: onConnected);
   }
 
   @override
@@ -73,7 +77,11 @@ class SupabaseCloudSyncService implements CloudSyncService {
     return _run(push: false, pull: true);
   }
 
-  Future<CloudSyncResult> _run({required bool push, required bool pull}) async {
+  Future<CloudSyncResult> _run({
+    required bool push,
+    required bool pull,
+    void Function()? onConnected,
+  }) async {
     if (_isSyncing) {
       return CloudSyncResult.failure(error: 'A sync cycle is already active.');
     }
@@ -99,9 +107,13 @@ class SupabaseCloudSyncService implements CloudSyncService {
       pinnedIds: () => pinned?.ids ?? const {},
     );
     try {
+      await ensureFreshSession(client);
+      // Signed out, or another account, while waiting: send nothing.
+      ctx.ensureCurrent();
       // Before anything else: a gone or deactivated account must claim, send
       // and remove nothing.
       await ctx.ensureAccount();
+      onConnected?.call();
       if (push) {
         ctx.ensureCurrent();
         await claimLocalData(db, accountId);
@@ -145,7 +157,11 @@ class SupabaseCloudSyncService implements CloudSyncService {
       final failure = mapBackendError(e, st);
       if (failure.errorCode == BackendErrorCode.offline) {
         AppLogger.info('Cloud sync offline: $e');
-        return CloudSyncResult.offline();
+        return CloudSyncResult.offline(
+          connection: failure is ServerFailure && failure.timedOut
+              ? ConnectionLoss.timedOut
+              : ConnectionLoss.lost,
+        );
       }
       AppLogger.error('Cloud sync error: $e', error: e, stackTrace: st);
       return CloudSyncResult.failure(

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/core/services/supabase_client_manager.dart';
+import 'package:battuta/core/utils/quiet_retries.dart';
 import 'package:battuta/features/organizations/data/supabase_account_session.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -60,12 +62,21 @@ void main() {
     expect(row.accountId, isNull);
   });
 
-  test(
-    'signed in without a connection: offline, local saves are never blocked',
-    () async {
+  for (final (name, noConnection, expired) in const [
+    ('host lookup', SocketException('Failed host lookup'), false),
+    ('refused', SocketException('Connection refused'), false),
+    ('expired token', SocketException('Connection refused'), true),
+  ]) {
+    test('signed in without a connection ($name): offline, local saves are '
+        'never blocked', () async {
       final server = FakeSyncBackend('11111111-1111-4111-8111-111111111111')
-        ..online = false;
-      final client = await signedInClient(server.userId, server);
+        ..online = false
+        ..noConnection = noConnection;
+      final client = await signedInClient(
+        server.userId,
+        server,
+        expired: expired,
+      );
       addTearDown(client.dispose);
       expect(
         client.auth.currentUser?.id,
@@ -114,14 +125,126 @@ void main() {
       expect(row.accountId, server.userId);
       expect(row.ownerId, server.userId);
       expect(row.id, isNot('before')); // legacy id replaced by a UUID
+      expect(client.auth.currentUser?.id, server.userId);
+    });
+  }
+
+  test(
+    'the result says whether the connection was lost or timed out',
+    () async {
+      final server = FakeSyncBackend('11111111-1111-4111-8111-111111111111')
+        ..online = false;
+      final client = await signedInClient(server.userId, server);
+      addTearDown(client.dispose);
+      final service = SupabaseCloudSyncService(
+        db: db,
+        clientManager: SupabaseClientManager(),
+        clientProvider: () => client,
+      );
+
+      server.noConnection = const SocketException('Connection refused');
+      expect((await service.syncAll()).connection, ConnectionLoss.lost);
+      server.noConnection = const SocketException(
+        'HTTP connection timed out after 0:00:08.000000',
+      );
+      expect((await service.syncAll()).connection, ConnectionLoss.timedOut);
+      server.online = true;
+      await client.auth.signOut(scope: SignOutScope.local);
+      expect((await service.syncAll()).connection, isNull);
     },
-    // postgrest retries every failed read 3 times with real delays
-    // (1 s + 2 s + 4 s), and supabase 2.16.5's `from()` ignores
-    // `PostgrestClientOptions.retryEnabled`, so two offline syncs take ~14 s.
-    // Under load or macOS timer throttling (App Nap) that exceeded the default
-    // 30 s. See the backlog item on offline detection speed.
-    timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  group('an expired token on a working connection', () {
+    const me = '11111111-1111-4111-8111-111111111111';
+
+    Future<(FakeSyncBackend, SupabaseClient, SupabaseCloudSyncService)>
+    setUpSync({void Function(FakeSyncBackend server)? server}) async {
+      final backend = FakeSyncBackend(me);
+      server?.call(backend);
+      final client = await signedInClient(me, backend, expired: true);
+      addTearDown(client.dispose);
+      return (
+        backend,
+        client,
+        SupabaseCloudSyncService(
+          db: db,
+          clientManager: SupabaseClientManager(),
+          clientProvider: () => client,
+        ),
+      );
+    }
+
+    test(
+      'a renewal dropped once is tried again, and the sync succeeds',
+      () async {
+        var renewals = 0;
+        final (server, client, service) = await setUpSync(
+          server: (s) => s.onRequest = (_, name, _) {
+            if (name == 'token' && ++renewals == 1) {
+              throw const SocketException('Connection reset');
+            }
+          },
+        );
+        final result = await service.syncAll();
+        expect(result.isSuccess, isTrue);
+        expect(renewals, 2);
+        expect(client.auth.currentSession!.isExpired, isFalse);
+        expect(server.profileReads, greaterThan(0));
+      },
+    );
+
+    test(
+      'a renewal already waiting between tries: the sync is offline',
+      () async {
+        final (server, client, service) = await setUpSync(
+          server: (s) => s.online = false,
+        );
+        client.auth.getSession().ignore();
+        final result = await service.syncAll();
+        expect(result.isOffline, isTrue);
+        expect(client.auth.currentUser?.id, me);
+        expect(server.writes, isEmpty);
+      },
+    );
+
+    test('a login page from the renewal keeps the session', () async {
+      var renewals = 0;
+      final again = Completer<void>();
+      final (server, client, service) = await setUpSync(
+        server: (s) => s
+          ..authAnswer = ((_) => (200, '<html>Sign in to this network</html>'))
+          ..onRequest = (_, name, _) {
+            if (name == 'token' && ++renewals == 2) again.complete();
+          },
+      );
+      // Ends only when gotrue gives up, after some 12 s.
+      service.syncAll().ignore();
+      // The page has been answered and read: gotrue asks once more.
+      await again.future;
+      expect(client.auth.currentUser?.id, me);
+      expect(server.writes, isEmpty);
+      expect(server.profileReads, 0);
+    });
+
+    test('a sign-out during the wait sends nothing', () async {
+      final asked = Completer<void>();
+      final answer = Completer<void>();
+      final (server, client, service) = await setUpSync(
+        server: (s) => s.onRequest = (_, name, _) async {
+          if (name != 'token') return;
+          if (!asked.isCompleted) asked.complete();
+          await answer.future;
+        },
+      );
+      final run = service.syncAll();
+      await asked.future;
+      await client.auth.signOut(scope: SignOutScope.local);
+      answer.complete();
+      expect((await run).isSuccess, isFalse);
+      expect(server.profileReads, 0);
+      expect(server.writes, isEmpty);
+    });
+  });
 
   group('SyncContext', () {
     SyncContext context(String? Function() current) => SyncContext(
