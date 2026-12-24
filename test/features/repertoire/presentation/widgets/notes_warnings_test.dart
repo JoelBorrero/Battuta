@@ -47,14 +47,12 @@ import '../../../../support/fake_account_session.dart';
 import '../../../../support/open_song_harness.dart';
 
 const _replaceable = 'The saved notes will no longer match';
-const _saveChords = 'Save the chords';
+const _saveChords = 'Save the song';
 const _moveToo = 'Move the notes too';
 const _exportQuestion = "The saved notes don't match the chords";
 const _conflictText = 'There are two copies of these notes';
-const _keepDevice =
-    "Keep this device's copy and delete the cloud copy on all devices";
-const _useCloud =
-    "Keep the cloud copy and delete this device's copy on all devices";
+const _keepDevice = "Keep this device's";
+const _useCloud = "Keep the cloud's";
 const _canMove = 'The saved notes can move too';
 const _staysBody = 'stay at the old pitch';
 const _missing = 'Notes from another device may not be downloaded yet';
@@ -316,6 +314,28 @@ void main() {
         );
       });
     }
+
+    testWidgets('a transposed song and its notes that arrive show on the open '
+        'page: key, staff, PDF and MIDI', (tester) async {
+      await h.store(openSong());
+      await saveNotes();
+      await open(tester, '/repertoire/s1');
+      await showStaff(tester);
+      expect(staff(tester).keySignature, 'G');
+      expect(find.text('A'), findsNothing);
+
+      await h.arrive((s) => SongTransposer.transposeSong(s, 2));
+      await saveNotes(pitch: 'F#5');
+      await tester.pumpAndSettle();
+
+      expect(find.text('A'), findsWidgets);
+      expect(staff(tester).keySignature, 'A');
+      expect(_pitches(staff(tester)), ['F#5', 'F#5']);
+      await menu(tester, 'Export PDF Lead Sheet');
+      await menu(tester, 'Export MIDI File');
+      expect(pdf.scores.single.keySignature, 'A');
+      expect(midi.scores.single.keySignature, 'A');
+    });
 
     testWidgets('an unrelated write does not rebuild the staff', (
       tester,
@@ -585,29 +605,28 @@ void main() {
   });
 
   group('Transpose & save', () {
-    testWidgets(
-      'Cancel writes nothing; Save the chords changes only the song',
-      (tester) async {
-        await h.store(openSong(sections: const [_hard]));
-        await saveNotes();
-        final row = await h.row();
-        final notes = await scoreRows();
-        await open(tester, '/repertoire/s1');
-        await up(tester, 2);
+    testWidgets('Cancel writes nothing; Save the song changes only the song', (
+      tester,
+    ) async {
+      await h.store(openSong(sections: const [_hard]));
+      await saveNotes();
+      final row = await h.row();
+      final notes = await scoreRows();
+      await open(tester, '/repertoire/s1');
+      await up(tester, 2);
 
-        await menu(tester, 'Transpose & save');
-        expect(find.text(_replaceable), findsOneWidget);
-        await answer(tester, 'Cancel');
-        expect(await h.row(), row);
-        expect(await scoreRows(), notes);
-        expect(find.text('+2'), findsOneWidget);
+      await menu(tester, 'Transpose & save');
+      expect(find.text(_replaceable), findsOneWidget);
+      await answer(tester, 'Cancel');
+      expect(await h.row(), row);
+      expect(await scoreRows(), notes);
+      expect(find.text('+2'), findsOneWidget);
 
-        await menu(tester, 'Transpose & save');
-        await answer(tester, _saveChords);
-        expect((await h.stored()).key, 'A');
-        expect(await scoreRows(), notes);
-      },
-    );
+      await menu(tester, 'Transpose & save');
+      await answer(tester, _saveChords);
+      expect((await h.stored()).key, 'A');
+      expect(await scoreRows(), notes);
+    });
 
     testWidgets('+2 then -2 and the notes fit again', (tester) async {
       await h.store(openSong(sections: const [_hard]));
@@ -760,7 +779,7 @@ void main() {
         expect(find.text('+2'), findsOneWidget);
       });
 
-      testWidgets('Save the chords leaves the notes, still shown', (
+      testWidgets('Save the song leaves the notes, still shown', (
         tester,
       ) async {
         await askWithoutChords(tester);
@@ -785,16 +804,54 @@ void main() {
         await saveNotes();
         await open(tester, '/repertoire/s1');
         await up(tester, 2);
-        await h.arrive((s) => SongTransposer.transposeSong(s, 2));
-        await saveNotes(pitch: 'F#5');
-        final notes = await scoreRows();
+        late List<ScoreEntry> notes;
 
-        await menu(tester, 'Transpose & save');
+        await h.changeDuring(
+          tester,
+          () => menu(tester, 'Transpose & save'),
+          () async {
+            await h.arrive((s) => SongTransposer.transposeSong(s, 2));
+            await saveNotes(pitch: 'F#5');
+            notes = await scoreRows();
+          },
+        );
         await tester.pumpAndSettle();
         expect(find.text(_moveToo), findsNothing);
         expect(await scoreRows(), notes);
       });
     });
+
+    for (final save in [false, true]) {
+      testWidgets('notes that cannot be read, on a song without chords: one '
+          'question, ${save ? 'Save writes the song' : 'Cancel writes '
+                    'nothing'}', (tester) async {
+        await h.store(openSong(sections: [verse.copyWith(chords: const [])]));
+        await saveNotes();
+        await h.db
+            .update(h.db.scores)
+            .write(const ScoresCompanion(sectionsJson: Value('not json')));
+        final row = await h.row();
+        final notes = await scoreRows();
+        await open(tester, '/repertoire/s1');
+        await up(tester, 2);
+
+        await menu(tester, 'Transpose & save');
+        expect(find.text("The saved notes couldn't be read"), findsOneWidget);
+        expect(
+          find.text('If this song has notes, they may no longer match it.'),
+          findsOneWidget,
+        );
+        await answer(tester, save ? _saveChords : 'Cancel');
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(await scoreRows(), notes);
+        if (save) {
+          expect((await h.stored()).key, 'A');
+        } else {
+          expect(await h.row(), row);
+        }
+      });
+    }
 
     testWidgets('notes changed while the question is open: asks again', (
       tester,
@@ -875,7 +932,8 @@ void main() {
         find.text(
           'There are two copies of these notes. This device: '
           '${format.format(here)}. Cloud: '
-          '${format.format(DateTime.utc(2026, 5, 1, 10).toLocal())}.',
+          '${format.format(DateTime.utc(2026, 5, 1, 10).toLocal())}. '
+          'The one you don\'t keep is deleted on every device.',
         ),
         findsOneWidget,
       );
@@ -1215,6 +1273,31 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('the renamed button fits 320 pt at 160% text, $locale, '
+        '${dark ? 'dark' : 'light'}', (tester) async {
+      final es = locale == 'es';
+      await h.store(openSong());
+      await saveNotes();
+      await open(
+        tester,
+        '/repertoire/s1',
+        textScale: 1.6,
+        locale: Locale(locale),
+        theme: dark ? AppTheme.dark : AppTheme.light,
+      );
+      await tap(tester, find.text(es ? 'Pentagrama Musical' : 'Musical Staff'));
+      await up(tester);
+      tester.view.physicalSize = const Size(320, 2048);
+      await tester.pumpAndSettle();
+
+      await menu(tester, es ? 'Transponer y guardar' : 'Transpose & save');
+      expect(
+        find.text(es ? 'Guardar la canción' : 'Save the song'),
+        findsOneWidget,
+      );
+      await answer(tester, es ? 'Cancelar' : 'Cancel');
     });
   }
 }

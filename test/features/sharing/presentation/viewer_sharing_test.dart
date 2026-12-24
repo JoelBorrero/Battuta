@@ -235,6 +235,27 @@ void main() {
       expect(h.location, 'editor:v-new');
     });
 
+    testWidgets('a copy without the notes says so', (tester) async {
+      final h = SharingHarness(songs: [versionOf('v1', owner: 'u-x')]);
+      h.sharing.forked = ForkedVersion(
+        versionOf('v-new', forkedFrom: 'v1'),
+        madeOffline: true,
+        notesMissing: true,
+      );
+      await h.pump(tester, const SongDetailPage(songId: 'v1'));
+
+      await tester.tap(find.byKey(const ValueKey('fork_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('fork_confirm_btn')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text("Forked on this device, but the notes couldn't be copied."),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('cancelling the dialog forks nothing', (tester) async {
       final h = SharingHarness(songs: [versionOf('v1', owner: 'u-x')]);
       await h.pump(tester, const SongDetailPage(songId: 'v1'));

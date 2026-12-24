@@ -99,6 +99,9 @@ class _SongEditorPageState extends ConsumerState<SongEditorPage> {
     _artistController = TextEditingController();
     _tagInputController = TextEditingController();
     _notesController = TextEditingController();
+    // Once the form is filled nothing watches the song any more, and the list
+    // the save writes to would be disposed with it.
+    ref.listenManual(repertoireProvider, (_, _) {});
 
     if (widget.initialSong != null) {
       _populateFromSong(widget.initialSong!);

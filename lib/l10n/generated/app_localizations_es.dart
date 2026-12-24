@@ -2973,6 +2973,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Bifurcada en este dispositivo. Se sincroniza cuando tengas conexión.';
 
   @override
+  String get forkDoneNoNotes =>
+      'Bifurcada en este dispositivo, pero no se pudieron copiar las notas.';
+
+  @override
   String get songTitleLockedHint =>
       'El título y el artista pertenecen a la canción. Solo quien la creó puede cambiarlos.';
 
@@ -3101,6 +3105,10 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get versionUnavailableBody =>
       'Se eliminó, se hizo privada o ya no se comparte contigo.';
+
+  @override
+  String get versionSignedOutBody =>
+      'Si es de tu cuenta, inicia sesión para volver a verla.';
 
   @override
   String get backendErrorNotVersionOwner =>
@@ -3893,10 +3901,14 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notesUnreadBody =>
-      'No se pudieron leer las notas guardadas. Si esta canción tiene notas, pueden dejar de coincidir con los acordes.';
+      'No se pudieron leer las notas guardadas. Si esta canción tiene notas, puede que ya no coincidan con ella.';
 
   @override
-  String get notesSaveChords => 'Guardar los acordes';
+  String get notesSaveChords => 'Guardar la canción';
+
+  @override
+  String get transposeResetNotice =>
+      'La canción cambió y la transposición volvió a 0.';
 
   @override
   String get notesMoveToo => 'Mover también las notas';
@@ -3936,12 +3948,10 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get notesKeepDevice =>
-      'Conservar la copia de este dispositivo y borrar la de la nube en todos los dispositivos';
+  String get notesKeepDevice => 'Conservar la de este dispositivo';
 
   @override
-  String get notesUseCloud =>
-      'Conservar la copia de la nube y borrar la de este dispositivo en todos los dispositivos';
+  String get notesUseCloud => 'Conservar la de la nube';
 
   @override
   String get notesDecideLater => 'Decidir más tarde';
@@ -3975,7 +3985,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notesUnreadHint =>
-      'Si esta canción tiene notas, pueden dejar de coincidir con los acordes.';
+      'Si esta canción tiene notas, puede que ya no coincidan con ella.';
 
   @override
   String get notesStayTitle => 'Las notas guardadas también se pueden mover';
@@ -3986,7 +3996,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String notesConflictBoth(String device, String cloud) {
-    return 'Hay dos copias de estas notas. Este dispositivo: $device. Nube: $cloud.';
+    return 'Hay dos copias de estas notas. Este dispositivo: $device. Nube: $cloud. La que no conserves se borra en todos los dispositivos.';
   }
 
   @override

@@ -10,6 +10,7 @@
 /// are read-only: saving or deleting them fails with `not_owner`.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:battuta/core/database/account_scoped_stream.dart';
@@ -80,13 +81,7 @@ class DriftSongRepository implements SongRepository {
   @override
   Future<Either<Failure, Song>> getSongById(String id) async {
     try {
-      final account = _account;
-      final row = await db.transaction(() async {
-        final current = await db.currentSongId(id);
-        return (db.select(db.songs)
-              ..where((t) => t.id.equals(current) & _visible(t, account)))
-            .getSingleOrNull();
-      });
+      final row = await _visibleRow(id, _account);
       if (row == null) {
         return Left(
           CacheFailure(
@@ -104,6 +99,64 @@ class DriftSongRepository implements SongRepository {
         ),
       );
     }
+  }
+
+  /// The row of the song [id], under the id it has now, if [account] sees it.
+  Future<SongEntry?> _visibleRow(String id, String? account) =>
+      db.transaction(() async {
+        final current = await db.currentSongId(id);
+        return (db.select(db.songs)
+              ..where((t) => t.id.equals(current) & _visible(t, account)))
+            .getSingleOrNull();
+      });
+
+  @override
+  Stream<Song?> watchSong(String id) {
+    // The last account signed in since the stream was opened, and whether the
+    // song was emitted while it was.
+    String? last;
+    var seen = false;
+    // Whether the last value was a song.
+    var shown = false;
+    Song? emitted;
+    var hasEmitted = false;
+
+    Stream<Song?> read(String? account) {
+      if (account != null && account != last) {
+        if (last != null) shown = false;
+        last = account;
+        seen = false;
+      }
+      return db
+          .customSelect('SELECT 1 AS song_change', readsFrom: {db.songs})
+          .watch()
+          .asyncMap((_) async {
+            final row = await _visibleRow(id, account ?? (seen ? last : null));
+            return row == null ? null : songFromRow(row);
+          })
+          .map((song) {
+            if (account != null && song != null) seen = true;
+            return song;
+          });
+    }
+
+    return watchForAccount(_session, read).transform(
+      StreamTransformer.fromHandlers(
+        handleData: (song, sink) {
+          shown = song != null;
+          if (hasEmitted && song == emitted) return;
+          hasEmitted = true;
+          emitted = song;
+          sink.add(song);
+        },
+        handleError: (error, stackTrace, sink) {
+          if (shown) return;
+          // The next good value has to replace the error.
+          hasEmitted = false;
+          sink.addError(error, stackTrace);
+        },
+      ),
+    );
   }
 
   /// The id a save of [songId] writes to, and the row there is now.

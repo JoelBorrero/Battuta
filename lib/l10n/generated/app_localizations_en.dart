@@ -2950,6 +2950,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Forked on this device. It syncs when you are online.';
 
   @override
+  String get forkDoneNoNotes =>
+      'Forked on this device, but the notes couldn\'t be copied.';
+
+  @override
   String get songTitleLockedHint =>
       'Title and artist belong to the song. Only the person who created it can change them.';
 
@@ -3076,6 +3080,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get versionUnavailableBody =>
       'It was deleted, made private or is no longer shared with you.';
+
+  @override
+  String get versionSignedOutBody =>
+      'If it belongs to your account, sign in to see it again.';
 
   @override
   String get backendErrorNotVersionOwner =>
@@ -3863,10 +3871,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notesUnreadBody =>
-      'The saved notes couldn\'t be read. If this song has notes, they may stop matching the chords.';
+      'The saved notes couldn\'t be read. If this song has notes, they may no longer match it.';
 
   @override
-  String get notesSaveChords => 'Save the chords';
+  String get notesSaveChords => 'Save the song';
+
+  @override
+  String get transposeResetNotice =>
+      'The song changed, so the transposition is back to 0.';
 
   @override
   String get notesMoveToo => 'Move the notes too';
@@ -3905,12 +3917,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get notesKeepDevice =>
-      'Keep this device\'s copy and delete the cloud copy on all devices';
+  String get notesKeepDevice => 'Keep this device\'s';
 
   @override
-  String get notesUseCloud =>
-      'Keep the cloud copy and delete this device\'s copy on all devices';
+  String get notesUseCloud => 'Keep the cloud\'s';
 
   @override
   String get notesDecideLater => 'Decide later';
@@ -3944,7 +3954,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notesUnreadHint =>
-      'If this song has notes, they may stop matching the chords.';
+      'If this song has notes, they may no longer match it.';
 
   @override
   String get notesStayTitle => 'The saved notes can move too';
@@ -3955,7 +3965,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String notesConflictBoth(String device, String cloud) {
-    return 'There are two copies of these notes. This device: $device. Cloud: $cloud.';
+    return 'There are two copies of these notes. This device: $device. Cloud: $cloud. The one you don\'t keep is deleted on every device.';
   }
 
   @override

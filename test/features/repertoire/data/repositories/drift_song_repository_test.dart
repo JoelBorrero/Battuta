@@ -5,10 +5,13 @@ import 'package:battuta/features/repertoire/data/repositories/drift_song_reposit
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:battuta/features/sync/data/local_data_claim.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
+
+import '../../../../support/fake_account_session.dart';
 
 void main() {
   late AppDatabase db;
@@ -266,6 +269,176 @@ void main() {
       expect(emissions.last.first.title, equals(song.title));
 
       await subscription.cancel();
+    });
+  });
+
+  group('watchSong', () {
+    late FakeAccountSession session;
+    late DriftSongRepository songs;
+    late List<Song?> seen;
+    late List<Object> errors;
+
+    setUp(() {
+      session = FakeAccountSession('u-a');
+      songs = DriftSongRepository(db, session: session);
+      seen = [];
+      errors = [];
+    });
+
+    Future<void> watch(String id) async {
+      final sub = songs.watchSong(id).listen(seen.add, onError: errors.add);
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+    }
+
+    Future<void> signIn(String? id) async {
+      session.signInAs(id);
+      await pumpEventQueue();
+    }
+
+    Future<void> store(Song song) async {
+      (await songs.saveSong(song))
+          .getOrElse((f) => throw StateError(f.message));
+      await pumpEventQueue();
+    }
+
+    Future<void> write(SongsCompanion row, [String id = 'song-1']) async {
+      await (db.update(db.songs)..where((t) => t.id.equals(id))).write(row);
+      await pumpEventQueue();
+    }
+
+    const broken = SongsCompanion(sectionsJson: Value('not json'));
+
+    test('follows a rename and a delete', () async {
+      await store(createSampleSong(id: 'song_1'));
+      await watch('song_1');
+      expect(seen.single!.id, 'song_1');
+
+      await migrateLegacySongIds(db, 'u-a');
+      await pumpEventQueue();
+      final renamed = seen.last!;
+      expect(renamed.id, isNot('song_1'));
+
+      await songs.deleteSong(renamed.id);
+      await pumpEventQueue();
+      expect(seen.last, isNull);
+      expect(seen, hasLength(3));
+    });
+
+    test('a write that changes nothing in the song is not emitted', () async {
+      await store(createSampleSong());
+      await watch('song-1');
+      await write(const SongsCompanion(isDirty: Value(false)));
+      expect(seen, hasLength(1));
+    });
+
+    test('a device song claimed at sign-in stays through a sign-out', () async {
+      await signIn(null);
+      await store(createSampleSong());
+      await watch('song-1');
+
+      await signIn('u-a');
+      await claimLocalData(db, 'u-a');
+      await pumpEventQueue();
+      await signIn(null);
+      await store(createSampleSong(id: 'other'));
+
+      expect(seen.last!.ownerId, 'u-a');
+      expect(seen, isNot(contains(null)));
+    });
+
+    test('another account never gets the song, and it stays gone', () async {
+      await store(createSampleSong());
+      await watch('song-1');
+
+      await signIn(null);
+      expect(seen, hasLength(1));
+      // It is still followed as the account that was shown it.
+      await write(const SongsCompanion(key: Value('A')));
+      expect(seen.last!.key, 'A');
+
+      await signIn('u-b');
+      expect(seen.last, isNull);
+      await signIn(null);
+      expect(seen.last, isNull);
+      expect(seen, hasLength(3));
+    });
+
+    test('a sign-out shows nothing that was not shown before it', () async {
+      await watch('song-1');
+      await signIn(null);
+      await db
+          .into(db.songs)
+          .insert(
+            SongsCompanion.insert(
+              id: 'song-1',
+              title: 't',
+              artist: 'a',
+              key: 'C',
+              tempo: 90,
+              createdAt: DateTime(2026),
+              updatedAt: DateTime(2026),
+              accountId: const Value('u-a'),
+              ownerId: const Value('u-a'),
+            ),
+          );
+      await pumpEventQueue();
+      expect(seen, [null]);
+    });
+
+    test('what one account was shown says nothing about the next', () async {
+      await store(createSampleSong());
+      await watch('song-1');
+      await signIn('u-b');
+      await signIn(null);
+
+      // The row becomes B's, who was never shown it here.
+      await write(
+        const SongsCompanion(accountId: Value('u-b'), ownerId: Value('u-b')),
+      );
+
+      expect(seen.last, isNull);
+    });
+
+    test(
+      'a failed read is skipped after a song, and a later good row shows',
+      () async {
+        await store(createSampleSong());
+        await watch('song-1');
+
+        await write(broken);
+        expect(errors, isEmpty);
+        expect(seen, hasLength(1));
+
+        await write(
+          const SongsCompanion(sectionsJson: Value('[]'), key: Value('A')),
+        );
+        expect(seen.last!.key, 'A');
+      },
+    );
+
+    test('a first read that fails is an error', () async {
+      await store(createSampleSong());
+      await write(broken);
+      await watch('song-1');
+      expect(seen, isEmpty);
+      expect(errors, isNotEmpty);
+    });
+
+    test('a first read that fails for another account is an error', () async {
+      await store(createSampleSong().copyWith(sections: const []));
+      await watch('song-1');
+      // A row every account sees, unreadable.
+      await write(broken.copyWith(accountId: const Value(null)));
+      expect(errors, isEmpty);
+
+      await signIn('u-b');
+      expect(errors, isNotEmpty);
+
+      // The same song again still replaces the error.
+      await write(const SongsCompanion(sectionsJson: Value('[]')));
+      expect(seen.last, isNotNull);
+      expect(seen, hasLength(2));
     });
   });
 }

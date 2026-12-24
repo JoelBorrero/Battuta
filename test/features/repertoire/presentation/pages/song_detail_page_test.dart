@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:battuta/app/design_system/design_system.dart';
+import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/database/database_providers.dart';
 import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/core/services/device_preferences_storage.dart';
@@ -13,9 +15,12 @@ import 'package:battuta/features/repertoire/domain/entities/setlist.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
 import 'package:battuta/features/repertoire/domain/entities/song_section.dart';
+import 'package:battuta/features/repertoire/domain/services/song_transposer.dart';
 import 'package:battuta/features/repertoire/presentation/pages/song_detail_page.dart';
+import 'package:battuta/features/repertoire/presentation/pages/song_editor_page.dart';
 import 'package:battuta/features/repertoire/presentation/providers/repertoire_provider.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/chord_lyrics_view.dart';
+import 'package:battuta/features/repertoire/presentation/widgets/karaoke_chord_alignment_modal.dart';
 import 'package:battuta/features/repertoire/presentation/widgets/transpose_stepper_card.dart';
 import 'package:battuta/l10n/generated/app_localizations.dart';
 import 'package:flutter/material.dart';
@@ -729,25 +734,31 @@ void _changedWhileOpen() {
     testWidgets('newer chords: asks; Cancel writes nothing and shows the '
         'stored song', (tester) async {
       await openUp1(tester);
-      await h.arrive(newerChart);
-      final arrived = await h.row();
+      late SongEntry arrived;
 
-      await transposeAndSave(tester);
+      await h.changeDuring(tester, () => transposeAndSave(tester), () async {
+        await h.arrive(newerChart);
+        arrived = await h.row();
+      });
       await until(tester, find.text(songChangedQuestion));
       await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
       await tester.pumpAndSettle();
 
       expect(await h.row(), arrived);
-      expect(find.text('+1'), findsOneWidget);
+      // The chart changed under the preview, so the preview is dropped.
+      expect(find.text('0'), findsOneWidget);
       expect(find.text('words'), findsOneWidget);
       expect(find.text('NEW'), findsOneWidget);
     });
 
     testWidgets('Replace with mine saves the chart on screen', (tester) async {
       await openUp1(tester);
-      await h.arrive(newerChart);
 
-      await transposeAndSave(tester);
+      await h.changeDuring(
+        tester,
+        () => transposeAndSave(tester),
+        () => h.arrive(newerChart),
+      );
       await until(tester, find.text(songChangedQuestion));
       await tester.tap(find.text(replaceWithMine));
       await tester.pumpAndSettle();
@@ -761,8 +772,11 @@ void _changedWhileOpen() {
       tester,
     ) async {
       await openUp1(tester);
-      await h.arrive(newerChart);
-      await transposeAndSave(tester);
+      await h.changeDuring(
+        tester,
+        () => transposeAndSave(tester),
+        () => h.arrive(newerChart),
+      );
       await until(tester, find.text(songChangedQuestion));
 
       await h.arrive((s) => s.copyWith(tempo: 100));
@@ -776,13 +790,240 @@ void _changedWhileOpen() {
 
     testWidgets('a song deleted elsewhere is saved again', (tester) async {
       await openUp1(tester);
-      await (h.db.delete(h.db.songs)..where((t) => t.id.equals('s1'))).go();
 
-      await transposeAndSave(tester);
+      await h.changeDuring(
+        tester,
+        () => transposeAndSave(tester),
+        () => (h.db.delete(h.db.songs)..where((t) => t.id.equals('s1'))).go(),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text(songChangedQuestion), findsNothing);
       expect(roots(await h.stored()), ['Db', 'Ab']);
+    });
+  });
+
+  group('an open page follows the stored song', () {
+    setUp(() => h = OpenSongHarness());
+
+    const resetNotice = 'The song changed, so the transposition is back to 0.';
+
+    Future<void> openUp2(WidgetTester tester) async {
+      await openDetail(tester);
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byTooltip('Up 1 semitone'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('+2'), findsOneWidget);
+    }
+
+    testWidgets('a key that changes under a preview puts it back to 0, says so '
+        'and writes nothing', (tester) async {
+      await openUp2(tester);
+
+      await h.arrive((s) => s.copyWith(key: 'D'));
+      final arrived = await h.row();
+      await tester.pumpAndSettle();
+
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text(resetNotice), findsOneWidget);
+      expect(find.text('D'), findsWidgets);
+      expect(await h.row(), arrived);
+    });
+
+    testWidgets('a song deleted and back with another chart too', (
+      tester,
+    ) async {
+      await openUp2(tester);
+      final song = await h.stored();
+
+      await (h.db.delete(h.db.songs)..where((t) => t.id.equals('s1'))).go();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('version_unavailable')), findsOneWidget);
+      await h.sync(song.copyWith(key: 'D'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text(resetNotice), findsOneWidget);
+    });
+
+    testWidgets('a new title keeps the preview', (tester) async {
+      await openUp2(tester);
+
+      await h.arrive((s) => s.copyWith(title: 'Renamed'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Renamed'), findsWidgets);
+      expect(find.text('+2'), findsOneWidget);
+      expect(find.text(resetNotice), findsNothing);
+    });
+
+    testWidgets('the user\'s own Transpose & save says nothing', (
+      tester,
+    ) async {
+      await openUp2(tester);
+      // The stored song reaches the page before the save has answered.
+      final held = h.songs.savedGate = Completer<void>();
+
+      await tester.tap(find.byKey(const ValueKey('song_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transpose & save'));
+      await until(tester, find.text('0'));
+      expect((await h.stored()).key, 'A');
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text(resetNotice), findsNothing);
+    });
+
+    Future<void> transposeAndSave(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('song_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transpose & save'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> up(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Up 1 semitone'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a save that answers before the stored song arrives shows the '
+        'new key, and keeps a new preview', (tester) async {
+      await openUp2(tester);
+      h.songs.holdRows = true;
+
+      await transposeAndSave(tester);
+      expect((await h.stored()).key, 'A');
+      expect(find.textContaining('Original: A'), findsOneWidget);
+      await up(tester);
+      h.songs.releaseRows();
+      await tester.pumpAndSettle();
+
+      expect(find.text('+1'), findsOneWidget);
+      expect(find.text(resetNotice), findsNothing);
+    });
+
+    testWidgets('another change that arrives instead of the saved song is '
+        'shown and said', (tester) async {
+      await openUp2(tester);
+      h.songs.holdRows = true;
+
+      await transposeAndSave(tester);
+      await up(tester);
+      await h.arrive((s) => s.copyWith(key: 'F'));
+      await tester.pumpAndSettle();
+      h.songs.releaseRows();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Original: F'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text(resetNotice), findsOneWidget);
+    });
+
+    testWidgets('a change that arrived before the save answered is not '
+        'covered by the saved song', (tester) async {
+      await openUp2(tester);
+      final held = h.songs.savedGate = Completer<void>();
+      await transposeAndSave(tester);
+      expect((await h.stored()).key, 'A');
+
+      await h.arrive((s) => s.copyWith(key: 'F'));
+      await tester.pumpAndSettle();
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Original: F'), findsOneWidget);
+    });
+
+    testWidgets('after a refused save, the same chart from another device is '
+        'not taken for the user\'s own', (tester) async {
+      await openDetail(tester);
+      await up(tester);
+      final original = await h.stored();
+      final mine = SongTransposer.transposeSong(original, 1);
+      h.songs.holdRows = true;
+      // Newer chords land between what the save read and its write.
+      h.songs.beforeSave = () => h.arrive(newerChart);
+
+      await tester.tap(find.byKey(const ValueKey('song_menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transpose & save'));
+      await until(tester, find.text(songChangedQuestion));
+      // Meanwhile another device stores the very chart this one tried to.
+      await h.sync(mine);
+      await tester.pump();
+      h.songs.releaseRows();
+      await until(tester, find.text(resetNotice));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a second page of an open song drops its preview too', (
+      tester,
+    ) async {
+      await openDetail(tester);
+      h.router.push('/repertoire/s1');
+      await tester.pumpAndSettle();
+      await up(tester);
+
+      await h.arrive((s) => s.copyWith(key: 'D'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0'), findsOneWidget);
+      expect(find.text(resetNotice), findsOneWidget);
+    });
+
+    testWidgets('the "no longer available" page scrolls when it does not fit', (
+      tester,
+    ) async {
+      await h.store(openSong());
+      await h.open(
+        tester,
+        '/repertoire/gone',
+        width: 320,
+        height: 480,
+        textScale: 1.6,
+      );
+
+      expect(find.byKey(const ValueKey('version_unavailable')), findsOneWidget);
+      await tester.ensureVisible(find.text('Back to Repertoire'));
+      await tester.pumpAndSettle();
+      expect(find.text('Back to Repertoire').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('an edit saved in the editor shows on the page below it', (
+      tester,
+    ) async {
+      await openDetail(tester);
+
+      await tester.tap(find.byKey(const ValueKey('song_edit')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'Retitled');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SongEditorPage), findsNothing);
+      expect(find.text('Retitled'), findsWidgets);
+    });
+
+    testWidgets('the editor saves with no page under it', (tester) async {
+      await h.store(openSong());
+      await h.open(tester, '/repertoire/s1/edit');
+      expect(find.byType(SongDetailPage, skipOffstage: false), findsNothing);
+
+      await tester.enterText(find.byType(TextFormField).first, 'Retitled');
+      // The save is slow enough for a frame in which nothing watches the song.
+      final gate = h.songs.gate = Completer<void>();
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      h.songs.gate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect((await h.stored()).title, 'Retitled');
     });
   });
 
@@ -929,6 +1170,173 @@ void _changedWhileOpen() {
       await tester.tap(saveButton);
       await saved(tester);
       expect((await h.stored()).sections.single.lyrics, '[D]my words');
+    });
+
+    testWidgets('lyrics that arrived are what the sheet opens with next, also '
+        'after its question', (tester) async {
+      await openSheet(tester);
+      await h.arrive(newerChart);
+      await tester.tap(saveButton);
+      await until(tester, find.text(songChangedQuestion));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Align Chords').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ChordPro Text'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(TextField, 'NEW words'), findsOneWidget);
+    });
+
+    /// Saves and closes the sheet while the save is still running.
+    Future<void> saveAndClose(WidgetTester tester) async {
+      h.songs.gate = Completer<void>();
+      await tester.tap(saveButton);
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await untilGone(tester, saveButton);
+    }
+
+    void answer() {
+      final gate = h.songs.gate!;
+      h.songs.gate = null;
+      gate.complete();
+    }
+
+    Future<void> expectBack(WidgetTester tester) async {
+      await until(tester, saveButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ChordPro Text'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, '[D]my words'), findsOneWidget);
+    }
+
+    testWidgets('closed during a save that fails: it comes back with what was '
+        'typed, and again after a second failure', (tester) async {
+      await openSheet(tester);
+      h.songs.readFailure = const CacheFailure(message: 'disk gone');
+
+      for (var i = 0; i < 2; i++) {
+        await saveAndClose(tester);
+        answer();
+        await until(tester, find.byType(AlertDialog));
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+        await untilGone(tester, find.byType(AlertDialog));
+        await expectBack(tester);
+      }
+    });
+
+    testWidgets('closed before the question answered Cancel: it comes back, '
+        'also with the staff on screen', (tester) async {
+      await openSheet(tester);
+      await h.arrive(newerChart);
+      final arrived = await h.row();
+
+      await saveAndClose(tester);
+      await tester.ensureVisible(find.text('Musical Staff'));
+      await tester.tap(find.text('Musical Staff'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChordLyricsView), findsNothing);
+      answer();
+      await until(tester, find.text(songChangedQuestion));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await untilGone(tester, find.byType(AlertDialog));
+
+      await expectBack(tester);
+      expect(await h.row(), arrived);
+    });
+
+    testWidgets('what it holds cannot change while it saves, and can again '
+        'after a refusal', (tester) async {
+      await openSheet(tester);
+      h.songs.readFailure = const CacheFailure(message: 'disk gone');
+      TextField field() =>
+          tester.widget<TextField>(find.byType(TextField).last);
+      h.songs.gate = Completer<void>();
+      await tester.tap(saveButton);
+      await tester.pump();
+
+      expect(field().readOnly, isTrue);
+      await tester.tap(find.text('Visual Tap / Karaoke'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(KaraokeChordAlignmentModal),
+          matching: find.text('words'),
+        ),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      await tester.tap(find.text('ChordPro Text'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.widgetWithText(TextField, '[D]my words'), findsOneWidget);
+
+      answer();
+      await until(tester, find.byType(AlertDialog));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await untilGone(tester, find.byType(AlertDialog));
+
+      expect(field().readOnly, isFalse);
+      await tester.enterText(find.byType(TextField).last, 'more');
+      await tester.pump();
+      expect(find.widgetWithText(TextField, 'more'), findsOneWidget);
+    });
+
+    testWidgets('a failed save of a closed sheet waits for the sheet opened '
+        'meanwhile', (tester) async {
+      await openSheet(tester);
+      await saveAndClose(tester);
+      await tester.tap(find.text('Align Chords').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ChordPro Text'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'second');
+      await tester.pump();
+
+      h.songs.readFailure = const CacheFailure(message: 'disk gone');
+      answer();
+      await until(tester, find.byType(AlertDialog));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await untilGone(tester, find.byType(AlertDialog));
+      await tester.pumpAndSettle();
+      expect(saveButton, findsOneWidget);
+      expect(find.widgetWithText(TextField, 'second'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await expectBack(tester);
+      expect(saveButton, findsOneWidget);
+    });
+
+    testWidgets('closed during a save that works: it stays closed', (
+      tester,
+    ) async {
+      await openSheet(tester);
+
+      await saveAndClose(tester);
+      answer();
+      await tester.pumpAndSettle();
+
+      expect(saveButton, findsNothing);
+      expect((await h.stored()).sections.single.lyrics, '[D]my words');
+    });
+
+    testWidgets('closed with its page: it does not come back', (tester) async {
+      await openSheet(tester);
+      h.songs.readFailure = const CacheFailure(message: 'disk gone');
+
+      await saveAndClose(tester);
+      h.router.pop();
+      await tester.pumpAndSettle();
+      answer();
+      await tester.pumpAndSettle();
+
+      expect(find.text('home'), findsOneWidget);
+      expect(saveButton, findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
     });
 
     testWidgets('a version that became somebody else\'s: today\'s message, the '

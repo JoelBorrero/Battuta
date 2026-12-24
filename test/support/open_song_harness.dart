@@ -2,10 +2,12 @@
 /// over the real Drift repository.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/database/database_providers.dart';
+import 'package:battuta/core/errors/failures.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/song_row_mapper.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
@@ -24,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:go_router/go_router.dart';
 
 import 'app_harness.dart';
@@ -107,6 +110,80 @@ Future<void> replaceAndBeAskedAgain(WidgetTester tester) async {
   await until(tester, find.text(songChangedQuestion));
 }
 
+/// Real songs whose next reads by id can be held, so that a change lands
+/// between a tap and the read a save makes, or made to fail.
+class GatedSongs extends DriftSongRepository {
+  GatedSongs(super.db, {super.session});
+
+  Completer<void>? gate;
+  Failure? readFailure;
+
+  /// Holds the answer of a save that has already been written.
+  Completer<void>? savedGate;
+
+  /// Done once, between what a save read and its write.
+  Future<void> Function()? beforeSave;
+
+  /// While set, open pages get no row; the last one arrives at [releaseRows].
+  bool holdRows = false;
+  final _releases = <void Function()>[];
+
+  void releaseRows() {
+    holdRows = false;
+    for (final release in _releases) {
+      release();
+    }
+  }
+
+  @override
+  Stream<Song?> watchSong(String id) {
+    late final StreamController<Song?> rows;
+    late final StreamSubscription<Song?> sub;
+    Song? held;
+    var waiting = false;
+    void release() {
+      if (waiting) rows.add(held);
+      waiting = false;
+    }
+
+    rows = StreamController<Song?>(
+      onListen: () {
+        _releases.add(release);
+        sub = super.watchSong(id).listen((song) {
+          held = song;
+          waiting = holdRows;
+          if (!holdRows) rows.add(song);
+        }, onError: rows.addError);
+      },
+      onCancel: () {
+        _releases.remove(release);
+        return sub.cancel();
+      },
+    );
+    return rows.stream;
+  }
+
+  @override
+  Future<Either<Failure, Song>> saveSongIfUnchanged(
+    Song song, {
+    required Song opened,
+  }) async {
+    final first = beforeSave;
+    beforeSave = null;
+    await first?.call();
+    final saved = await super.saveSongIfUnchanged(song, opened: opened);
+    await savedGate?.future;
+    return saved;
+  }
+
+  @override
+  Future<Either<Failure, Song>> getSongById(String id) async {
+    await gate?.future;
+    final failure = readFailure;
+    return failure != null ? Left(failure) : super.getSongById(id);
+  }
+}
+
 class OpenSongHarness {
   final db = AppDatabase(
     // A page watching the notes must not leave a stream closing behind it.
@@ -117,7 +194,7 @@ class OpenSongHarness {
   );
   final session = FakeAccountSession('u-me');
   final sharing = FakeSongSharingRepository();
-  late final songs = DriftSongRepository(db, session: session);
+  late final songs = GatedSongs(db, session: session);
   late final GoRouter router;
 
   /// Stores [song] as an already synced version of mine.
@@ -171,6 +248,24 @@ class OpenSongHarness {
   /// A change made elsewhere arrives. The open page is not told.
   Future<void> arrive(Song Function(Song) change) async =>
       sync(change(await stored()));
+
+  /// Does [tap], lets [change] reach the open page, and only then answers the
+  /// reads the tap led to.
+  Future<void> changeDuring(
+    WidgetTester tester,
+    Future<void> Function() tap,
+    Future<void> Function() change,
+  ) async {
+    final gate = songs.gate = Completer<void>();
+    await tap();
+    await change();
+    // A spinner may be up, so this does not wait to settle.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    songs.gate = null;
+    gate.complete();
+  }
 
   /// Opens [location] on top of a home screen.
   Future<void> open(

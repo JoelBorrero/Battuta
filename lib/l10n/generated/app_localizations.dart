@@ -5208,6 +5208,12 @@ abstract class AppLocalizations {
   /// **'Forked on this device. It syncs when you are online.'**
   String get forkDoneOffline;
 
+  /// An offline fork whose notes are not in the copy
+  ///
+  /// In en, this message translates to:
+  /// **'Forked on this device, but the notes couldn\'\'t be copied.'**
+  String get forkDoneNoNotes;
+
   /// songTitleLockedHint
   ///
   /// In en, this message translates to:
@@ -5411,6 +5417,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'It was deleted, made private or is no longer shared with you.'**
   String get versionUnavailableBody;
+
+  /// A version that can't be shown while nobody is signed in
+  ///
+  /// In en, this message translates to:
+  /// **'If it belongs to your account, sign in to see it again.'**
+  String get versionSignedOutBody;
 
   /// backendErrorNotVersionOwner
   ///
@@ -6711,14 +6723,20 @@ abstract class AppLocalizations {
   /// The saved notes could not be checked before a chord change
   ///
   /// In en, this message translates to:
-  /// **'The saved notes couldn\'\'t be read. If this song has notes, they may stop matching the chords.'**
+  /// **'The saved notes couldn\'\'t be read. If this song has notes, they may no longer match it.'**
   String get notesUnreadBody;
 
   /// Button: save the song and set the notes aside
   ///
   /// In en, this message translates to:
-  /// **'Save the chords'**
+  /// **'Save the song'**
   String get notesSaveChords;
+
+  /// The stored chart changed under a transpose preview
+  ///
+  /// In en, this message translates to:
+  /// **'The song changed, so the transposition is back to 0.'**
+  String get transposeResetNotice;
 
   /// Button: transpose the saved notes with the chords
   ///
@@ -6783,13 +6801,13 @@ abstract class AppLocalizations {
   /// Button: keep this device's copy of the notes
   ///
   /// In en, this message translates to:
-  /// **'Keep this device\'\'s copy and delete the cloud copy on all devices'**
+  /// **'Keep this device\'\'s'**
   String get notesKeepDevice;
 
   /// Button: take the cloud's copy of the notes
   ///
   /// In en, this message translates to:
-  /// **'Keep the cloud copy and delete this device\'\'s copy on all devices'**
+  /// **'Keep the cloud\'\'s'**
   String get notesUseCloud;
 
   /// Button: leave both copies for now
@@ -6837,7 +6855,7 @@ abstract class AppLocalizations {
   /// What that may mean
   ///
   /// In en, this message translates to:
-  /// **'If this song has notes, they may stop matching the chords.'**
+  /// **'If this song has notes, they may no longer match it.'**
   String get notesUnreadHint;
 
   /// Question title: a transposition would leave the saved notes where they are
@@ -6855,7 +6873,7 @@ abstract class AppLocalizations {
   /// Banner: the two copies of the notes, with the date and time of each
   ///
   /// In en, this message translates to:
-  /// **'There are two copies of these notes. This device: {device}. Cloud: {cloud}.'**
+  /// **'There are two copies of these notes. This device: {device}. Cloud: {cloud}. The one you don\'\'t keep is deleted on every device.'**
   String notesConflictBoth(String device, String cloud);
 
   /// Takes the cloud copy when this device has no notes

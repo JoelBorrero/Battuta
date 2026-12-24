@@ -21,11 +21,15 @@ class KaraokeChordAlignmentModal extends StatefulWidget {
     required this.song,
     required this.section,
     required this.onSave,
+    this.draft,
     super.key,
   });
 
   final Song song;
   final SongSection section;
+
+  /// What was typed and not saved, shown instead of the section's lyrics.
+  final String? draft;
 
   /// Saves the aligned lyrics. The sheet closes only when it answers `true`.
   final Future<bool> Function(String lyrics) onSave;
@@ -56,7 +60,7 @@ class _KaraokeChordAlignmentModalState
   @override
   void initState() {
     super.initState();
-    final initialLyrics = widget.section.lyrics ?? '';
+    final initialLyrics = widget.draft ?? widget.section.lyrics ?? '';
     _lines = ChordLyricsParser.parse(initialLyrics);
     _textController = TextEditingController(text: initialLyrics);
 
@@ -352,9 +356,17 @@ class _KaraokeChordAlignmentModalState
           const Divider(height: 1),
 
           // ── Editor Body ──
+          // Read-only while it saves: what is typed then would not be in the
+          // sheet that comes back after a refusal.
           Expanded(
             child: _selectedTab == 0
-                ? _buildVisualKaraokeTab(theme, isDark, l10n)
+                ? AbsorbPointer(
+                    absorbing: _isSaving,
+                    child: ExcludeFocus(
+                      excluding: _isSaving,
+                      child: _buildVisualKaraokeTab(theme, isDark, l10n),
+                    ),
+                  )
                 : _buildTextEditorTab(theme, isDark, l10n),
           ),
 
@@ -698,6 +710,7 @@ class _KaraokeChordAlignmentModalState
             child: TextField(
               key: const ValueKey('chordpro_raw_text_field'),
               controller: _textController,
+              readOnly: _isSaving,
               maxLines: null,
               expands: true,
               style: TextStyle(

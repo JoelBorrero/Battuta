@@ -45,7 +45,13 @@ final performancePlanProvider = Provider.autoDispose
       if (song.hasError) return AsyncError(song.error!, song.stackTrace!);
       if (!song.hasValue) return const AsyncLoading();
       final Song? found = song.value;
-      return AsyncData(found == null ? null : PerformancePlan.fromSong(found));
+      return AsyncData(
+        found == null
+            ? null
+            // By the route's id: the one the song had keeps its place through
+            // the rename of the first sync.
+            : PerformancePlan.fromSong(found, routeId: songId),
+      );
     });
 
 /// Keeps a director's performance in step while [route]'s page may be closed:
@@ -81,6 +87,10 @@ final _directorHoldProvider = Provider.autoDispose.family<void, String>((
       case AsyncData(value: null):
         sync.endPerforming();
       case AsyncError() when setlistId != null && setlistDeleted():
+        sync.endPerforming();
+      // Only another account's failed read gets here: a song that was shown
+      // stays through every other one.
+      case AsyncError() when setlistId == null:
         sync.endPerforming();
       default:
         break;

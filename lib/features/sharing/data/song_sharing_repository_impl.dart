@@ -121,7 +121,7 @@ class SongSharingRepositoryImpl implements SongSharingRepository {
         ),
       );
     }
-    return _forkLocally(cachedSource, cleanLabel, me);
+    return _forkLocally(cachedSource.id, cleanLabel, me);
   }
 
   /// [row] as the RPC returned it, with the song of [source] embedded.
@@ -143,11 +143,24 @@ class SongSharingRepositoryImpl implements SongSharingRepository {
     _ => false,
   };
 
+  /// Copies the version [sourceId] as this device has it now.
   Future<Either<Failure, ForkedVersion>> _forkLocally(
-    Song source,
+    String sourceId,
     String? label,
     String? me,
   ) async {
+    // Only a song the account of this moment can see is copied.
+    final read = await _songs.getSongById(sourceId);
+    if (read case Left(value: final failure)) {
+      // Signed out, it may be the account's: asking to sign in is what helps.
+      return Left(
+        _session.userId == null &&
+                failure.errorCode == BackendErrorCode.versionNotFound
+            ? BackendErrorCode.notSignedIn.failure(message: 'Sign in first.')
+            : failure,
+      );
+    }
+    final source = (read as Right<Failure, Song>).value;
     final now = DateTime.now();
     final fork = Song(
       id: _uuid.v4(),
@@ -171,12 +184,28 @@ class SongSharingRepositoryImpl implements SongSharingRepository {
     final saved = await _songs.saveSong(fork);
     if (saved case Left(value: final failure)) return Left(failure);
     final song = (saved as Right<Failure, Song>).value;
-    final score = await _scores.getScoreBySongId(source.id);
-    final copy = score.fold((_) => null, (value) => value);
-    if (copy != null) {
-      await _scores.saveScore(copy.copyWith(id: _uuid.v4()), songId: song.id);
+    return Right(
+      ForkedVersion(
+        song,
+        madeOffline: true,
+        notesMissing: !await _copyNotes(source.id, song.id),
+      ),
+    );
+  }
+
+  /// Copies the notes of song [from] to [to]. `false` when there are some, or
+  /// may be, that [to] did not get.
+  Future<bool> _copyNotes(String from, String to) async {
+    final read = await _scores.getNotes(from);
+    if (read case Right(value: final notes)) {
+      final stored = notes.stored;
+      if (stored == null) return !notes.mayBeMissing && !notes.cloudWaits;
+      return (await _scores.saveScore(
+        stored.score.copyWith(id: _uuid.v4()),
+        songId: to,
+      )).isRight();
     }
-    return Right(ForkedVersion(song, madeOffline: true));
+    return false;
   }
 
   String _requireAccount() {

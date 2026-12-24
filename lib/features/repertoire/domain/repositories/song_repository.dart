@@ -66,6 +66,16 @@ abstract class SongRepository {
   /// Returns [Left] with a [NotFoundFailure] if no song matches.
   Future<Either<Failure, Song>> getSongById(String id);
 
+  /// The song [id], `null` while there is none, again whenever it changes.
+  ///
+  /// It is read as the account signed in now. While nobody is signed in it is
+  /// read as the last account signed in since the stream was opened, and only
+  /// if the song was emitted under it: a sign-out takes nothing away, and
+  /// shows nothing new. Another account signing in forgets the previous one.
+  ///
+  /// A failed read is skipped while the last value was a song.
+  Stream<Song?> watchSong(String id);
+
   /// Persists [song], creating or updating as appropriate.
   ///
   /// Returns the saved [Song] (which may include server-assigned fields)

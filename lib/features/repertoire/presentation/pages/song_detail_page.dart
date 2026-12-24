@@ -65,6 +65,24 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   bool _isSavingTransposition = false;
   SongViewMode _selectedViewMode = SongViewMode.both;
 
+  /// The last song shown, kept while there is none.
+  Song? _lastShown;
+
+  /// The song Transpose & save is writing.
+  Song? _saving;
+
+  /// The song Transpose & save wrote, shown until the stored one arrives.
+  Song? _saved;
+
+  /// The account signed in, or the last one that was.
+  String? _account;
+
+  @override
+  void initState() {
+    super.initState();
+    _account = ref.read(currentAccountIdProvider);
+  }
+
   @override
   void dispose() {
     _toneSynthesizer.dispose();
@@ -83,6 +101,42 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   /// key (`null`).
   bool? _preferSharps(StagePreferences prefs) =>
       prefs.preferFlats ? false : null;
+
+  /// A preview over a chart the user has not seen is dropped, so that nobody
+  /// saves a key they didn't see.
+  void _onSong(AsyncValue<Song?> next) {
+    // Whatever arrives is newer than what was saved, or is what was saved.
+    if (_saved != null && !next.isLoading) setState(() => _saved = null);
+    final song = next.value;
+    if (next.hasError || song == null) return;
+    final before = _lastShown;
+    _lastShown = song;
+    if (before == null ||
+        _transpositionSemitones == 0 ||
+        _sameChart(before, song)) {
+      return;
+    }
+    final own = _saving != null && _sameChart(_saving!, song);
+    setState(() => _transpositionSemitones = 0);
+    final l10n = AppLocalizations.of(context);
+    if (own || l10n == null) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(l10n.transposeResetNotice)));
+  }
+
+  /// Drops the preview of a save that wrote [saved] over the chart of
+  /// [before]. The save often answers before the stored song has arrived:
+  /// until then [saved] is shown, not the old key.
+  void _finishSave(Song saved, {required Song before}) {
+    final last = _lastShown;
+    setState(() {
+      _transpositionSemitones = 0;
+      if (last != null && _sameChart(last, before)) {
+        _saved = saved;
+        _lastShown = saved;
+      }
+    });
+  }
 
   /// Writes the previewed transposition back to the song (owner only).
   Future<void> _saveTransposition(Song song) async {
@@ -148,12 +202,15 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
           if (sameChordBasis(chordBasisOf(stored), chordBasisOf(moved)) &&
               sameChordBasis(chordBasisOf(stored), chordBasisOf(next)) &&
               _sameKey(next.key, moved.key)) {
-            final kept = (await scores.getNotes(stored.id))
-                .toNullable()
-                ?.stored;
-            if (kept != null && fittedScore(stored, kept.score) != null) {
-              notes = (effect: NotesEffect.stays, stored: kept);
-            }
+            (await scores.getNotes(stored.id)).fold(
+              (_) => notes = (effect: NotesEffect.unknown, stored: null),
+              (read) {
+                final kept = read.stored;
+                if (kept != null && fittedScore(stored, kept.score) != null) {
+                  notes = (effect: NotesEffect.stays, stored: kept);
+                }
+              },
+            );
           }
           if (!mounted) return;
           final unwarned = notes.effect != NotesEffect.kept && !warned;
@@ -192,6 +249,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
               continue;
             }
             // Both writes check what was read: anything newer asks again.
+            _saving = next;
             final written = await scores.saveSongWithNotes(
               song.id,
               notes: transposeNotes(
@@ -208,9 +266,10 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
             );
             if (!mounted) return;
             final failure = written.getLeft().toNullable();
+            if (failure != null) _saving = null;
             if (failure == null) {
               ref.invalidate(repertoireProvider);
-              setState(() => _transpositionSemitones = 0);
+              _finishSave(next, before: stored);
               return;
             }
             if (!const [
@@ -225,10 +284,12 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
           }
         }
 
+        _saving = next;
         final failure = await notifier.updateSong(next, opened: base);
         if (!mounted) return;
+        if (failure != null) _saving = null;
         if (failure == null) {
-          setState(() => _transpositionSemitones = 0);
+          _finishSave(next, before: stored ?? song);
           return;
         }
         if (failure.errorCode != BackendErrorCode.songChanged) {
@@ -238,6 +299,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
       }
     } finally {
       _isSavingTransposition = false;
+      _saving = null;
     }
   }
 
@@ -473,6 +535,8 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
     final theme = Theme.of(context);
     final brand = BattutaBrand.of(context);
     final songAsync = ref.watch(songByIdProvider(widget.songId));
+    ref.listen(songByIdProvider(widget.songId), (_, next) => _onSong(next));
+    ref.listen(currentAccountIdProvider, (_, next) => _account = next ?? _account);
     final l10n = AppLocalizations.of(context);
 
     return songAsync.when(
@@ -507,12 +571,13 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
           ),
         ),
       ),
-      data: (song) {
+      data: (stored) {
+        final song = stored == null ? null : _saved ?? stored;
         if (song == null) {
           return Scaffold(
             appBar: AppBar(title: Text(l10n?.songDetail ?? 'Song Detail')),
             body: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -528,7 +593,14 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      l10n?.versionUnavailableBody ?? 'It was deleted, made private or is no longer shared with you.',
+                      ref.watch(currentAccountIdProvider) == null
+                          // It may be the account's, hidden until a sign-in.
+                          ? l10n?.versionSignedOutBody ??
+                                'If it belongs to your account, sign in to '
+                                    'see it again.'
+                          : l10n?.versionUnavailableBody ??
+                                'It was deleted, made private or is no longer '
+                                    'shared with you.',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
@@ -545,6 +617,8 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
           );
         }
 
+        // The first one: the listener only hears the changes.
+        _lastShown ??= song;
         // Only the owner edits a version; for anybody else this is a viewer.
         final canEdit = song.isEditableBy(ref.watch(currentAccountIdProvider));
 
@@ -883,6 +957,8 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
                   onSaveAlignment: canEdit && _transpositionSemitones == 0
                       ? _saveAlignment
                       : null,
+                  account: () =>
+                      ref.read(currentAccountIdProvider) ?? _account,
                 ),
             ],
           ),

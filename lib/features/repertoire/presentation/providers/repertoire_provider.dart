@@ -150,23 +150,18 @@ final setlistByIdProvider = FutureProvider.family<Setlist?, String>((
   return result.fold((failure) => throw failure, (setlist) => setlist);
 });
 
-/// Provides a single [Song] by its [id].
-final songByIdProvider = FutureProvider.family<Song?, String>((ref, id) async {
-  final repertoire = ref.watch(repertoireProvider).value;
-  if (repertoire != null) {
-    final cached = repertoire.where((s) => s.id == id).firstOrNull;
-    if (cached != null) return cached;
-  }
-  final repository = ref.watch(songRepositoryProvider);
-  final result = await repository.getSongById(id);
-  // A version that is gone (a sync removed it) is "no song", not an error.
-  return result.fold(
-    (failure) => failure.errorCode == BackendErrorCode.versionNotFound
-        ? null
-        : throw failure,
-    (song) => song,
-  );
-});
+/// The [Song] with an id as stored, `null` while there is none: it follows
+/// every change (see [SongRepository.watchSong]).
+final songByIdProvider = StreamProvider.autoDispose.family<Song?, String>(
+  (ref, id) {
+    // The list is auto-disposed, and on a song page nothing else listens to
+    // it: a save there would use a disposed notifier.
+    ref.listen(repertoireProvider, (_, _) {});
+    return ref.watch(songRepositoryProvider).watchSong(id);
+  },
+  // A first read that fails shows its error, with a Retry button.
+  retry: (_, _) => null,
+);
 
 /// Provides the current repertoire list and exposes mutation methods.
 ///
@@ -287,7 +282,6 @@ class Repertoire extends _$Repertoire {
         // renamed): there was nothing to remove it from.
         if (index < 0) ref.invalidateSelf();
         _removeDeleted(songId);
-        _forget(songId);
       }
       return null;
     }
@@ -298,10 +292,7 @@ class Repertoire extends _$Repertoire {
         BackendErrorCode.versionNotFound;
     final result = gone ? null : error;
     if (!ref.mounted) return result;
-    if (gone) {
-      _removeDeleted(songId);
-      _forget(songId);
-    }
+    if (gone) _removeDeleted(songId);
     final renamed = stored.fold((_) => false, (s) => s.id != songId);
     if (songs == null || renamed) {
       ref.invalidateSelf();
@@ -322,13 +313,6 @@ class Repertoire extends _$Repertoire {
     _patch((list) => _without(list, songId));
     _rereadIfReading();
   }
-
-  /// The song is gone from the database: whoever read it while the delete was
-  /// still running reads again. Through the container, because
-  /// `songByIdProvider` watches this provider and `ref.invalidate` would throw
-  /// a CircularDependencyError.
-  void _forget(String songId) =>
-      ref.container.invalidate(songByIdProvider(songId));
 
   /// Saves [song], touching only its own entry in the list: other writes may
   /// be under way, and a failed one must not undo them.

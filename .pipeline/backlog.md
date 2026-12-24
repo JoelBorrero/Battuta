@@ -284,9 +284,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - **Owner, defaults to confirm:** songs of others in a backup are skipped, not offered as my own copies; "Import only the new ones" stays.
 
 ## From 035: open song pages
-- After the alignment sheet's question or "section no longer exists", the song list is not reloaded, so reopening the song shows the
-  older lyrics until the next sync (`song_detail_page.dart:177-186`). Nothing is lost.
-- Swiping the alignment sheet away during a save that then fails loses what was typed in it.
 - At 320 pt with 160% text the section card header (`chord_lyrics_view.dart:195`) and the alignment sheet's Cancel/Save row overflow
   (older).
 - Tests: nothing pins the artist comparison, the `canEditTitleBy` guard (`song_repository.dart:49-51`), the names copied after "Move to
@@ -323,8 +320,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 ## From 032: storing notes for real
 - **Device check pending:** two devices, one offline: edit the same notes on both, sync, choose. Also swipe back on iOS and predictive back on Android
   with unsaved notes.
-- Offline fork: if copying the notes fails, the copy is made without them and says nothing
-  (`song_sharing_repository_impl.dart:174-178`).
 - Needs a server change: notes written between the sync's check and a song's delete, or a delete from an older app, still remove them.
 - From part 1b: with two copies of the notes undecided, the cloud's copy goes away if another device deletes the song and this one brings
   it back.
@@ -333,11 +328,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
 - From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
 - From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
-- From part 2: until the song list reloads after a change, the staff and the export use the list's song (`song_detail_page.dart:405,937`): the
-  staff can show the old chords' notes with no banner, and a song whose chord lengths didn't change can export new notes under the old key.
-- From part 2: Transpose & save asks nothing about notes that can't be read when the chord lengths stay the same (`song_detail_page.dart:148`).
-- From part 2: "Save the chords" is offered on a song with no chords (`notes_warnings.dart:61`); the buttons for two copies of the notes
-  ("delete this device's copy on all devices", `app_en.arb:4544`) read awkwardly and take four lines each at 320 pt with large text.
 - From part 3: pressing Back twice during a slow save pops twice and go_router throws "Future already completed"; the notes are saved.
 - From part 3: a save that takes over 5 seconds and lands after "Discard" keeps the notes and says nothing.
 - From part 3: an invite that becomes usable while there are unsaved notes opens its page only at the next tab or link.

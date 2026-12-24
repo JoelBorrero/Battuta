@@ -128,6 +128,10 @@ class InMemorySongRepository implements SongRepository {
   }
 
   @override
+  Stream<Song?> watchSong(String id) =>
+      watchAllSongs().map((_) => _songs[id]).distinct();
+
+  @override
   Future<Either<Failure, Song>> saveSongIfUnchanged(
     Song song, {
     required Song opened,

@@ -56,7 +56,11 @@ Future<void> forkVersionFlow(
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            forked.madeOffline ? l10n.forkDoneOffline : l10n.forkDone,
+            forked.notesMissing
+                ? l10n.forkDoneNoNotes
+                : forked.madeOffline
+                ? l10n.forkDoneOffline
+                : l10n.forkDone,
           ),
         ),
       );

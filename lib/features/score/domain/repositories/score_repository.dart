@@ -64,6 +64,7 @@ class SongNotes {
     this.cloud,
     this.mayBeMissing = false,
     this.mismatch = false,
+    this.cloudWaits = false,
   });
 
   /// This device's notes, `null` when it has none.
@@ -79,16 +80,22 @@ class SongNotes {
   /// The [stored] notes don't fit the song they were read with.
   final bool mismatch;
 
+  /// A cloud copy waits for the user to choose, even one that can't be read
+  /// and so is no [cloud].
+  final bool cloudWaits;
+
   @override
   bool operator ==(Object other) =>
       other is SongNotes &&
       other.stored == stored &&
       other.cloud == cloud &&
       other.mayBeMissing == mayBeMissing &&
-      other.mismatch == mismatch;
+      other.mismatch == mismatch &&
+      other.cloudWaits == cloudWaits;
 
   @override
-  int get hashCode => Object.hash(stored, cloud, mayBeMissing, mismatch);
+  int get hashCode =>
+      Object.hash(stored, cloud, mayBeMissing, mismatch, cloudWaits);
 }
 
 /// Abstract contract for score CRUD and song-linked storage.

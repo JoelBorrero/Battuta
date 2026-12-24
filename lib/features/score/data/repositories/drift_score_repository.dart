@@ -121,6 +121,7 @@ class DriftScoreRepository implements ScoreRepository {
       stored: stored,
       mismatch: mismatch,
       cloud: conflict == null ? null : _readableCloudNotes(conflict),
+      cloudWaits: conflict != null,
       mayBeMissing:
           stored == null &&
           song.remoteUpdatedAt != null &&

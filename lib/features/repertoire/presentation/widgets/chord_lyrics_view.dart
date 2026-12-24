@@ -5,6 +5,8 @@
 /// Also supports dedicated Lyrics Only and Chords Only stage display modes.
 library;
 
+import 'dart:async';
+
 import 'package:battuta/app/theme/app_theme.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_lyric_line.dart';
@@ -42,6 +44,7 @@ class ChordLyricsView extends StatelessWidget {
     this.preferSharps = true,
     super.key,
     this.onSaveAlignment,
+    this.account,
   });
 
   /// The song being displayed.
@@ -64,6 +67,13 @@ class ChordLyricsView extends StatelessWidget {
   /// only then.
   final Future<bool> Function(Song song, int position, String lyrics)?
   onSaveAlignment;
+
+  /// The account signed in, or the last one that was: an editor opened under
+  /// one account does not come back under another.
+  final ValueGetter<String?>? account;
+
+  /// The editor that is open over a page, completed when it closes.
+  static final _openSheets = Expando<Future<void>>();
 
   @override
   Widget build(BuildContext context) {
@@ -106,19 +116,71 @@ class ChordLyricsView extends StatelessWidget {
   }
 
   void _openAlignmentModal(BuildContext context, int position) {
-    // The sheet keeps these: the song here may be reloaded or gone under it.
-    final opened = song;
-    final save = onSaveAlignment!;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => KaraokeChordAlignmentModal(
-        song: opened,
-        section: opened.sections[position],
-        onSave: (lyrics) => save(opened, position, lyrics),
-      ),
+    // Kept for as long as the sheet may come back: this view may be gone by
+    // then, and the song here reloaded or gone under it.
+    final current = account;
+    final opener = current?.call();
+    _showAlignmentSheet(
+      navigator: Navigator.of(context),
+      page: ModalRoute.of(context)!,
+      opened: song,
+      position: position,
+      save: onSaveAlignment!,
+      mayComeBack: () => opener == null || current?.call() == opener,
     );
+  }
+
+  /// Opens the editor over [page]. A save that does not happen after the sheet
+  /// was closed opens it again with what was typed, once no other editor is
+  /// open, unless the page is gone or [mayComeBack] says no.
+  static void _showAlignmentSheet({
+    required NavigatorState navigator,
+    required ModalRoute<Object?> page,
+    required Song opened,
+    required int position,
+    required Future<bool> Function(Song song, int position, String lyrics) save,
+    required bool Function() mayComeBack,
+    String? draft,
+  }) {
+    var closed = false;
+
+    Future<void> comeBack(String lyrics) async {
+      while (_openSheets[page] != null) {
+        await _openSheets[page];
+      }
+      if (!page.isActive || !mayComeBack()) return;
+      _showAlignmentSheet(
+        navigator: navigator,
+        page: page,
+        opened: opened,
+        position: position,
+        save: save,
+        mayComeBack: mayComeBack,
+        draft: lyrics,
+      );
+    }
+
+    late final Future<void> sheet;
+    sheet =
+        showModalBottomSheet<void>(
+          context: navigator.context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (sheetContext) => KaraokeChordAlignmentModal(
+            song: opened,
+            section: opened.sections[position],
+            draft: draft,
+            onSave: (lyrics) async {
+              final saved = await save(opened, position, lyrics);
+              if (!saved && closed) unawaited(comeBack(lyrics));
+              return saved;
+            },
+          ),
+        ).whenComplete(() {
+          closed = true;
+          if (identical(_openSheets[page], sheet)) _openSheets[page] = null;
+        });
+    _openSheets[page] = sheet;
   }
 }
 

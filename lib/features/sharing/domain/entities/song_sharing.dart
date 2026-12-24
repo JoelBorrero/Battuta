@@ -111,11 +111,18 @@ class SongWork extends Equatable {
 /// The outcome of a fork: the new version, and whether it was made on this
 /// device only (no connection), to be pushed by the next sync.
 class ForkedVersion extends Equatable {
-  const ForkedVersion(this.song, {this.madeOffline = false});
+  const ForkedVersion(
+    this.song, {
+    this.madeOffline = false,
+    this.notesMissing = false,
+  });
 
   final Song song;
   final bool madeOffline;
 
+  /// The notes of the source are not, or may not be, in the copy.
+  final bool notesMissing;
+
   @override
-  List<Object?> get props => [song, madeOffline];
+  List<Object?> get props => [song, madeOffline, notesMissing];
 }

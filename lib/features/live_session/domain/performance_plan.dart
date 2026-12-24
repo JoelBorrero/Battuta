@@ -98,15 +98,17 @@ class PerformanceSong {
 class PerformancePlan {
   const PerformancePlan(this.songs, {this.title = ''});
 
-  /// A performance of a single song (a one-song set).
-  factory PerformancePlan.fromSong(Song song) => PerformancePlan([
-    _playable(
-      itemId: 'song:${song.id}',
-      song: song,
-      keyOverride: null,
-      tempoOverride: null,
-    ),
-  ], title: song.title);
+  /// A performance of a single song (a one-song set), known as [routeId] when
+  /// the song has another id by now.
+  factory PerformancePlan.fromSong(Song song, {String? routeId}) =>
+      PerformancePlan([
+        _playable(
+          itemId: 'song:${routeId ?? song.id}',
+          song: song,
+          keyOverride: null,
+          tempoOverride: null,
+        ),
+      ], title: song.title);
 
   /// A performance of [setlist]. [songsById] holds the songs that exist on this
   /// device; items whose song is missing (or a tombstone) become "not on this
