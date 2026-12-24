@@ -55,11 +55,7 @@ part 'app_router.g.dart';
 GoRouter appRouter(Ref ref) {
   // Re-evaluates the redirect whenever the entry state or notice changes.
   final refresh = ValueNotifier<int>(0);
-  ref
-    ..onDispose(refresh.dispose)
-    ..listen(appEntryProvider, (_, _) => refresh.value++)
-    ..listen(accountNoticeProvider, (_, _) => refresh.value++)
-    ..listen(pendingInviteTokenProvider, (_, _) => refresh.value++);
+  ref.onDispose(refresh.dispose);
 
   // The entry seen by the previous redirect. When a session ends while the
   // join page is open, the redirect re-runs on that same `/join/<token>`
@@ -93,6 +89,34 @@ GoRouter appRouter(Ref ref) {
         (live.status == LiveSyncStatus.disconnected ||
             live.status == LiveSyncStatus.error);
   }
+
+  // go_router takes a pushed page it reads again for a new one, so a refresh
+  // over a notation editor with unsaved notes asks to discard them. It is
+  // skipped unless it would take the user somewhere else.
+  void reevaluate() {
+    final matches = router.routerDelegate.currentConfiguration;
+    if (matches.isNotEmpty &&
+        matches.last.route.name == 'scoreNotation' &&
+        ref.read(notationLeaveProvider).holdsEdits) {
+      final entry = ref.read(appEntryProvider);
+      final target = resolveAppRedirect(
+        entry: entry,
+        notice: ref.read(accountNoticeProvider),
+        location: matches.last.matchedLocation,
+        interruptible: interruptible(),
+      );
+      if (target == null) {
+        previousEntry = entry;
+        return;
+      }
+    }
+    refresh.value++;
+  }
+
+  ref
+    ..listen(appEntryProvider, (_, _) => reevaluate())
+    ..listen(accountNoticeProvider, (_, _) => reevaluate())
+    ..listen(pendingInviteTokenProvider, (_, _) => reevaluate());
 
   router = GoRouter(
     initialLocation: AppRoutes.initial,
@@ -261,9 +285,17 @@ GoRouter appRouter(Ref ref) {
                     path: 'notation',
                     name: 'scoreNotation',
                     redirect: guardSongEditing,
+                    // A tab or a link leaves without passing through the
+                    // page's PopScope: unsaved notes are asked about here.
+                    onExit: (context, state) =>
+                        ref.read(notationLeaveProvider).canLeave(),
                     builder: (context, state) {
                       final songId = state.pathParameters['songId']!;
-                      return ScoreEditorPage(songId: songId);
+                      // Another song is another editor.
+                      return ScoreEditorPage(
+                        key: ValueKey(songId),
+                        songId: songId,
+                      );
                     },
                   ),
                 ],
@@ -317,16 +349,31 @@ GoRouter appRouter(Ref ref) {
 
   // Coming back to the starting location by a pop runs no redirect, so a
   // waiting "session ended" message is looked at again after each move.
+  // The notation editor can also refuse the way to the welcome page while it
+  // has unsaved notes: once it is left, any redirect still due is run.
+  var onNotation = false;
   void showWaitingNotice() {
-    if (ref.read(accountNoticeProvider) != AccountNotice.sessionEnded) return;
+    final wasOnNotation = onNotation;
+    final matches = router.routerDelegate.currentConfiguration;
+    onNotation =
+        matches.isNotEmpty && matches.last.route.name == 'scoreNotation';
+    final leftNotation = wasOnNotation && !onNotation;
+    if (!leftNotation &&
+        ref.read(accountNoticeProvider) != AccountNotice.sessionEnded) {
+      return;
+    }
     // Once the frame has built the new pages.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!ref.mounted ||
-          ref.read(appEntryProvider) != AppEntry.offline ||
-          ref.read(accountNoticeProvider) != AccountNotice.sessionEnded ||
-          router.routerDelegate.currentConfiguration.uri.path !=
-              AppRoutes.initial ||
-          !interruptible()) {
+      if (!ref.mounted) return;
+      final entry = ref.read(appEntryProvider);
+      final target = resolveAppRedirect(
+        entry: entry,
+        notice: ref.read(accountNoticeProvider),
+        location: router.routerDelegate.currentConfiguration.uri.path,
+        interruptible: interruptible(),
+      );
+      if (target != AppRoutes.welcome ||
+          !leftNotation && entry != AppEntry.offline) {
         return;
       }
       refresh.value++;

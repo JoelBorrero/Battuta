@@ -1538,12 +1538,6 @@ abstract class AppLocalizations {
   /// **'Score Editor'**
   String get scoreEditor;
 
-  /// Always visible notice in the notation editor
-  ///
-  /// In en, this message translates to:
-  /// **'Preview only: changes to the notes aren\'\'t saved yet.'**
-  String get notationPreviewNotice;
-
   /// Shown while an imported or scanned song is being saved
   ///
   /// In en, this message translates to:
@@ -6869,6 +6863,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Use the cloud copy'**
   String get notesUseCloudOnly;
+
+  /// Editor: the notes were saved
+  ///
+  /// In en, this message translates to:
+  /// **'Notes saved'**
+  String get notationSaved;
+
+  /// Editor: saved for earlier chords
+  ///
+  /// In en, this message translates to:
+  /// **'Notes saved. They won\'\'t be shown until the chords match them again.'**
+  String get notationSavedSetAside;
+
+  /// Editor: load error
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes couldn\'\'t be read, so they can\'\'t be edited now.'**
+  String get notationLoadFailed;
+
+  /// Editor: save blocked by a failed read
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes couldn\'\'t be read, so nothing was saved. Your changes are still here.'**
+  String get notationSaveUnread;
+
+  /// Editor: save failed
+  ///
+  /// In en, this message translates to:
+  /// **'The notes couldn\'\'t be saved. Your changes are still here.'**
+  String get notationSaveFailed;
+
+  /// Editor: the song is gone
+  ///
+  /// In en, this message translates to:
+  /// **'This song is no longer available, so its notes can\'\'t be saved.'**
+  String get notationSaveGone;
+
+  /// Editor: the account changed
+  ///
+  /// In en, this message translates to:
+  /// **'You are no longer signed in to the same account. Nothing was saved.'**
+  String get notationSaveOtherAccount;
+
+  /// Question E title
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes changed since you opened them'**
+  String get notationChangedTitle;
+
+  /// Question E text
+  ///
+  /// In en, this message translates to:
+  /// **'If you replace them with yours, they are gone on every device after syncing. Opening them drops your changes.'**
+  String get notationChangedBody;
+
+  /// Question E: and F applies
+  ///
+  /// In en, this message translates to:
+  /// **'The chords changed too: if you save yours, they stay hidden until the chords match.'**
+  String get notationChangedChordsToo;
+
+  /// Question E: and D applies
+  ///
+  /// In en, this message translates to:
+  /// **'The other notes don\'\'t match the chords, so opening them shows the notes from the chords.'**
+  String get notationChangedOtherAside;
+
+  /// Question E button
+  ///
+  /// In en, this message translates to:
+  /// **'Replace with mine'**
+  String get notationReplaceMine;
+
+  /// Question E button
+  ///
+  /// In en, this message translates to:
+  /// **'Open the other notes'**
+  String get notationOpenOther;
+
+  /// Question F title
+  ///
+  /// In en, this message translates to:
+  /// **'The chords changed since you opened this song'**
+  String get notationChordsTitle;
+
+  /// Question F text
+  ///
+  /// In en, this message translates to:
+  /// **'Your notes are for the earlier chords. If you save them, they stay hidden until the chords match again.'**
+  String get notationChordsBody;
+
+  /// Question F: there are stored notes
+  ///
+  /// In en, this message translates to:
+  /// **'Saving would also replace the saved notes, on every device after syncing.'**
+  String get notationChordsReplaces;
+
+  /// Question F button
+  ///
+  /// In en, this message translates to:
+  /// **'Save my notes anyway'**
+  String get notationSaveAnyway;
+
+  /// Question D title
+  ///
+  /// In en, this message translates to:
+  /// **'Replace the saved notes?'**
+  String get notationReplaceTitle;
+
+  /// Question D text
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes don\'\'t match the chords. If you replace them, they will be gone on every device after syncing.'**
+  String get notationReplaceBody;
+
+  /// Question D button
+  ///
+  /// In en, this message translates to:
+  /// **'Replace the saved notes'**
+  String get notationReplaceSaved;
+
+  /// Questions: two copies are undecided
+  ///
+  /// In en, this message translates to:
+  /// **'The cloud copy stays either way: choose between the two on the song page.'**
+  String get notationCloudKept;
+
+  /// Leaving with edits
+  ///
+  /// In en, this message translates to:
+  /// **'Discard your changes to the notes?'**
+  String get notationDiscardTitle;
+
+  /// Leaving: drop the edits
+  ///
+  /// In en, this message translates to:
+  /// **'Discard changes'**
+  String get notationDiscard;
+
+  /// Leaving: stay
+  ///
+  /// In en, this message translates to:
+  /// **'Keep editing'**
+  String get notationKeepEditing;
 }
 
 class _AppLocalizationsDelegate

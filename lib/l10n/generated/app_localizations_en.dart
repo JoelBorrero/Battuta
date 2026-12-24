@@ -798,10 +798,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scoreEditor => 'Score Editor';
 
   @override
-  String get notationPreviewNotice =>
-      'Preview only: changes to the notes aren\'t saved yet.';
-
-  @override
   String get addingToRepertoire => 'Adding to your repertoire…';
 
   @override
@@ -3964,4 +3960,91 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notesUseCloudOnly => 'Use the cloud copy';
+
+  @override
+  String get notationSaved => 'Notes saved';
+
+  @override
+  String get notationSavedSetAside =>
+      'Notes saved. They won\'t be shown until the chords match them again.';
+
+  @override
+  String get notationLoadFailed =>
+      'The saved notes couldn\'t be read, so they can\'t be edited now.';
+
+  @override
+  String get notationSaveUnread =>
+      'The saved notes couldn\'t be read, so nothing was saved. Your changes are still here.';
+
+  @override
+  String get notationSaveFailed =>
+      'The notes couldn\'t be saved. Your changes are still here.';
+
+  @override
+  String get notationSaveGone =>
+      'This song is no longer available, so its notes can\'t be saved.';
+
+  @override
+  String get notationSaveOtherAccount =>
+      'You are no longer signed in to the same account. Nothing was saved.';
+
+  @override
+  String get notationChangedTitle =>
+      'The saved notes changed since you opened them';
+
+  @override
+  String get notationChangedBody =>
+      'If you replace them with yours, they are gone on every device after syncing. Opening them drops your changes.';
+
+  @override
+  String get notationChangedChordsToo =>
+      'The chords changed too: if you save yours, they stay hidden until the chords match.';
+
+  @override
+  String get notationChangedOtherAside =>
+      'The other notes don\'t match the chords, so opening them shows the notes from the chords.';
+
+  @override
+  String get notationReplaceMine => 'Replace with mine';
+
+  @override
+  String get notationOpenOther => 'Open the other notes';
+
+  @override
+  String get notationChordsTitle =>
+      'The chords changed since you opened this song';
+
+  @override
+  String get notationChordsBody =>
+      'Your notes are for the earlier chords. If you save them, they stay hidden until the chords match again.';
+
+  @override
+  String get notationChordsReplaces =>
+      'Saving would also replace the saved notes, on every device after syncing.';
+
+  @override
+  String get notationSaveAnyway => 'Save my notes anyway';
+
+  @override
+  String get notationReplaceTitle => 'Replace the saved notes?';
+
+  @override
+  String get notationReplaceBody =>
+      'The saved notes don\'t match the chords. If you replace them, they will be gone on every device after syncing.';
+
+  @override
+  String get notationReplaceSaved => 'Replace the saved notes';
+
+  @override
+  String get notationCloudKept =>
+      'The cloud copy stays either way: choose between the two on the song page.';
+
+  @override
+  String get notationDiscardTitle => 'Discard your changes to the notes?';
+
+  @override
+  String get notationDiscard => 'Discard changes';
+
+  @override
+  String get notationKeepEditing => 'Keep editing';
 }

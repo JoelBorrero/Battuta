@@ -22,7 +22,7 @@ enum NotesEffect {
 }
 
 /// The answer to a question a save asks.
-enum SaveChoice { cancel, save, moveNotes }
+enum SaveChoice { cancel, save, moveNotes, openNotes }
 
 /// What a question says about [notes], `null` when there is nothing to say.
 String? notesEffectText(AppLocalizations l10n, NotesEffect notes) =>
@@ -56,22 +56,29 @@ Future<SaveChoice> askReplaceSongOverNotes(
 }
 
 /// A question with Cancel and [saveLabel], and before them "Move the notes
-/// too" when [canMove].
+/// too" when [canMove], or [openLabel] to open what is stored instead.
 Future<SaveChoice> askSaveQuestion(
   BuildContext context, {
   required String title,
   required String saveLabel,
   String? body,
   bool canMove = false,
+  String? openLabel,
+  ValueChanged<ModalRoute<Object?>>? onShown,
 }) async {
   final choice = await showDialog<SaveChoice>(
     context: context,
-    builder: (_) => _SaveRefusedDialog(
-      message: title,
-      body: body,
-      replaceLabel: saveLabel,
-      canMove: canMove,
-    ),
+    builder: (context) {
+      // For a caller that may have to take the question off the screen.
+      onShown?.call(ModalRoute.of(context)!);
+      return _SaveRefusedDialog(
+        message: title,
+        body: body,
+        replaceLabel: saveLabel,
+        canMove: canMove,
+        openLabel: openLabel,
+      );
+    },
   );
   return choice ?? SaveChoice.cancel;
 }
@@ -92,11 +99,13 @@ class _SaveRefusedDialog extends StatelessWidget {
     this.body,
     this.replaceLabel,
     this.canMove = false,
+    this.openLabel,
   });
 
   final String message;
   final String? body;
   final bool canMove;
+  final String? openLabel;
 
   /// `null` when Cancel is the only choice.
   final String? replaceLabel;
@@ -117,6 +126,12 @@ class _SaveRefusedDialog extends StatelessWidget {
             style: OutlinedButton.styleFrom(minimumSize: minTarget),
             onPressed: () => Navigator.of(context).pop(SaveChoice.moveNotes),
             child: Text(_l10n(context).notesMoveToo),
+          ),
+        if (openLabel case final label?)
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: minTarget),
+            onPressed: () => Navigator.of(context).pop(SaveChoice.openNotes),
+            child: Text(label),
           ),
         TextButton(
           style: TextButton.styleFrom(

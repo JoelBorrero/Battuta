@@ -1,4 +1,4 @@
-/// Battuta — What the app says about saved notes outside the notation editor.
+/// Battuta — What the app says about saved notes.
 library;
 
 import 'package:battuta/app/design_system/design_system.dart';
@@ -92,6 +92,114 @@ Future<String> withNotesNotice(
     if (hasNotes) return '$message. ${strings.notesNotIncluded}';
   }
   return message;
+}
+
+/// Why the notation editor asks before it saves.
+enum NotesSaveQuestion {
+  /// The stored notes are not the ones the editor opened.
+  notesChanged,
+
+  /// The chords of the song are not the ones the editor opened.
+  chordsChanged,
+
+  /// The stored notes don't fit the chords: saving replaces them.
+  replacesAsideNotes,
+}
+
+/// The one question of a notation save. Its text also covers what else
+/// applies: [chordsChanged], stored notes ([hasStored]) that don't fit the
+/// chords ([storedAside]), and another copy in the cloud ([hasCloudCopy]).
+Future<SaveChoice> askSaveNotes(
+  BuildContext context,
+  NotesSaveQuestion question, {
+  required bool chordsChanged,
+  required bool hasStored,
+  required bool storedAside,
+  required bool hasCloudCopy,
+  ValueChanged<ModalRoute<Object?>>? onShown,
+}) {
+  final l10n = _l10n(context);
+  final (title, lines, saveLabel, openLabel) = switch (question) {
+    NotesSaveQuestion.notesChanged => (
+      l10n.notationChangedTitle,
+      [
+        l10n.notationChangedBody,
+        if (chordsChanged) l10n.notationChangedChordsToo,
+        if (storedAside) l10n.notationChangedOtherAside,
+      ],
+      l10n.notationReplaceMine,
+      l10n.notationOpenOther,
+    ),
+    NotesSaveQuestion.chordsChanged => (
+      l10n.notationChordsTitle,
+      [l10n.notationChordsBody, if (hasStored) l10n.notationChordsReplaces],
+      l10n.notationSaveAnyway,
+      null,
+    ),
+    NotesSaveQuestion.replacesAsideNotes => (
+      l10n.notationReplaceTitle,
+      [l10n.notationReplaceBody],
+      l10n.notationReplaceSaved,
+      null,
+    ),
+  };
+  return askSaveQuestion(
+    context,
+    title: title,
+    body: [...lines, if (hasCloudCopy) l10n.notationCloudKept].join('\n\n'),
+    saveLabel: saveLabel,
+    openLabel: openLabel,
+    onShown: onShown,
+  );
+}
+
+/// Asks before the notation editor is left with edits.
+Future<bool> askDiscardNotes(
+  BuildContext context, {
+  ValueChanged<ModalRoute<Object?>>? onShown,
+}) async {
+  final l10n = _l10n(context);
+  const minTarget = Size(44, 44);
+  final discard = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      onShown?.call(ModalRoute.of(context)!);
+      return AlertDialog(
+        scrollable: true,
+        actionsOverflowButtonSpacing: 8,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        title: Text(l10n.notationDiscardTitle),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: BattutaBrand.of(context).ink,
+              minimumSize: minTarget,
+            ),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.notationKeepEditing),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: minTarget),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.notationDiscard),
+          ),
+        ],
+      );
+    },
+  );
+  return discard ?? false;
+}
+
+/// Says that the saved notes no longer match the chords.
+class NotesMismatchBanner extends StatelessWidget {
+  const NotesMismatchBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) => _NoticeCard(
+    key: const ValueKey('notes_mismatch_banner'),
+    icon: Icons.music_off_outlined,
+    text: _l10n(context).notesMismatchBanner,
+  );
 }
 
 /// The banner of a song's notes, one at a time: two copies to choose from, or
@@ -198,13 +306,7 @@ class _NotesBannerState extends ConsumerState<NotesBanner>
         ],
       );
     }
-    if (notes.mismatch) {
-      return _NoticeCard(
-        key: const ValueKey('notes_mismatch_banner'),
-        icon: Icons.music_off_outlined,
-        text: l10n.notesMismatchBanner,
-      );
-    }
+    if (notes.mismatch) return const NotesMismatchBanner();
     return const SizedBox.shrink();
   }
 }

@@ -210,26 +210,6 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - Song editor saves without `coverImagePath`; pass `_originalSong?.coverImagePath` before covers get a screen.
 - Scans keep only chords; their melody and lyrics are dropped (`Score.toSong()`).
 
-## Store notation for real (needs the owner)
-The `scores` table, repository and cloud sync exist, but only forks write to it. Before using it, solve:
-- An open editor can hold old notation while a sync pulls newer notes; saving would win everywhere. Watch the row and ask.
-- Part 3 is left: bring Save back in the notation editor and remove the notice. Song detail, PDF and MIDI already use the stored notes.
-- Offline fork: if copying the notes fails, the copy is made without them and says nothing
-  (`song_sharing_repository_impl.dart:174-178`).
-- Needs a server change: notes written between the sync's check and a song's delete, or a delete from an older app, still remove them.
-- From part 1b: with two copies of the notes undecided, the cloud's copy goes away if another device deletes the song and this one brings
-  it back.
-- From part 1b: a song whose creation in the cloud was interrupted can stay on one device for good if another device edits and then
-  deletes it (`versions_sync.dart:110`); new notes on it are not sent until the song is edited.
-- From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
-- From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
-- From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
-- From part 2: until the song list reloads after a change, the staff and the export use the list's song (`song_detail_page.dart:405,937`): the
-  staff can show the old chords' notes with no banner, and a song whose chord lengths didn't change can export new notes under the old key.
-- From part 2: Transpose & save asks nothing about notes that can't be read when the chord lengths stay the same (`song_detail_page.dart:148`).
-- From part 2: "Save the chords" is offered on a song with no chords (`notes_warnings.dart:61`); the buttons for two copies of the notes
-  ("delete this device's copy on all devices", `app_en.arb:4544`) read awkwardly and take four lines each at 320 pt with large text.
-
 ## From 026: Live session fixes
 - **Device check pending:** real Bonjour / Android NSD; on iOS, start from Setlist detail, lock for a minute, unlock, and
   see a follower reconnect; the wake lock when opening and closing the performance and follow pages.
@@ -272,7 +252,7 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
   rhythm, and the staff lines still show only after scrolling. Is sideways use worth its own layout?
 - The import window with large text: at 375x667 (es, 160%), 320x700 (en, 160%) and 320x568 (from 130%) the Import button is
   cut off at the bottom by about 20 pt, more at 320x568 with 160%. Its tab labels break inside words at 320 pt (older).
-- Still English in Spanish: the notation banner, "(Notation)" title, "Measure #", the import badge and preview card, and the
+- Still English in Spanish: "(Notation)" title, "Measure #", the import badge and preview card, and the
   PDF share subject.
 
 ## From 031: late saves and stale lists
@@ -339,3 +319,29 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - A member's device asks again on every sync while an entry has no link in the cloud, until an administrator's device repairs it.
 - A sync by hand says "1 pushed" after a repair, though the user changed nothing.
 - No test notices if a repair also hid sign-in errors or a refused stamp (`setlist_links_test.dart:1197`); the code is right.
+
+## From 032: storing notes for real
+- **Device check pending:** two devices, one offline: edit the same notes on both, sync, choose. Also swipe back on iOS and predictive back on Android
+  with unsaved notes.
+- Offline fork: if copying the notes fails, the copy is made without them and says nothing
+  (`song_sharing_repository_impl.dart:174-178`).
+- Needs a server change: notes written between the sync's check and a song's delete, or a delete from an older app, still remove them.
+- From part 1b: with two copies of the notes undecided, the cloud's copy goes away if another device deletes the song and this one brings
+  it back.
+- From part 1b: a song whose creation in the cloud was interrupted can stay on one device for good if another device edits and then
+  deletes it (`versions_sync.dart:110`); new notes on it are not sent until the song is edited.
+- From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
+- From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
+- From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
+- From part 2: until the song list reloads after a change, the staff and the export use the list's song (`song_detail_page.dart:405,937`): the
+  staff can show the old chords' notes with no banner, and a song whose chord lengths didn't change can export new notes under the old key.
+- From part 2: Transpose & save asks nothing about notes that can't be read when the chord lengths stay the same (`song_detail_page.dart:148`).
+- From part 2: "Save the chords" is offered on a song with no chords (`notes_warnings.dart:61`); the buttons for two copies of the notes
+  ("delete this device's copy on all devices", `app_en.arb:4544`) read awkwardly and take four lines each at 320 pt with large text.
+- From part 3: pressing Back twice during a slow save pops twice and go_router throws "Future already completed"; the notes are saved.
+- From part 3: a save that takes over 5 seconds and lands after "Discard" keeps the notes and says nothing.
+- From part 3: an invite that becomes usable while there are unsaved notes opens its page only at the next tab or link.
+- From part 3: on a 667x375 phone held sideways the staff shows no notes until scrolled.
+- From part 3: at 320 pt with large text the last lines of two notes questions need a scroll inside the dialog.
+- Older, from 034: after "Continue offline", if the session ends on a song opened from the scanner or the inbox, Back returns to the same song and
+  the message never shows; the tabs still work.

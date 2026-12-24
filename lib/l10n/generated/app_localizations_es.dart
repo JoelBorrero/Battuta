@@ -801,10 +801,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get scoreEditor => 'Editor de Notación';
 
   @override
-  String get notationPreviewNotice =>
-      'Solo vista previa: los cambios en las notas todavía no se guardan.';
-
-  @override
   String get addingToRepertoire => 'Añadiendo a tu repertorio…';
 
   @override
@@ -3995,4 +3991,91 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notesUseCloudOnly => 'Usar la copia de la nube';
+
+  @override
+  String get notationSaved => 'Notas guardadas';
+
+  @override
+  String get notationSavedSetAside =>
+      'Notas guardadas. No se mostrarán hasta que los acordes vuelvan a coincidir.';
+
+  @override
+  String get notationLoadFailed =>
+      'No se pudieron leer las notas guardadas, así que ahora no se pueden editar.';
+
+  @override
+  String get notationSaveUnread =>
+      'No se pudieron leer las notas guardadas, así que no se guardó nada. Tus cambios siguen aquí.';
+
+  @override
+  String get notationSaveFailed =>
+      'No se pudieron guardar las notas. Tus cambios siguen aquí.';
+
+  @override
+  String get notationSaveGone =>
+      'Esta canción ya no está disponible, así que no se pueden guardar sus notas.';
+
+  @override
+  String get notationSaveOtherAccount =>
+      'Ya no estás en la misma cuenta. No se guardó nada.';
+
+  @override
+  String get notationChangedTitle =>
+      'Las notas guardadas cambiaron desde que las abriste';
+
+  @override
+  String get notationChangedBody =>
+      'Si las reemplazas con las tuyas, se pierden en todos los dispositivos al sincronizar. Si las abres, se descartan tus cambios.';
+
+  @override
+  String get notationChangedChordsToo =>
+      'Los acordes también cambiaron: si guardas las tuyas, quedan ocultas hasta que coincidan.';
+
+  @override
+  String get notationChangedOtherAside =>
+      'Las otras notas no coinciden con los acordes, así que al abrirlas se muestran las notas según los acordes.';
+
+  @override
+  String get notationReplaceMine => 'Reemplazar con las mías';
+
+  @override
+  String get notationOpenOther => 'Abrir las otras notas';
+
+  @override
+  String get notationChordsTitle =>
+      'Los acordes cambiaron desde que abriste esta canción';
+
+  @override
+  String get notationChordsBody =>
+      'Tus notas son para los acordes anteriores. Si las guardas, quedan ocultas hasta que vuelvan a coincidir.';
+
+  @override
+  String get notationChordsReplaces =>
+      'Al guardar también se reemplazarían las notas guardadas, en todos los dispositivos al sincronizar.';
+
+  @override
+  String get notationSaveAnyway => 'Guardar mis notas igualmente';
+
+  @override
+  String get notationReplaceTitle => '¿Reemplazar las notas guardadas?';
+
+  @override
+  String get notationReplaceBody =>
+      'Las notas guardadas no coinciden con los acordes. Si las reemplazas, se perderán en todos los dispositivos al sincronizar.';
+
+  @override
+  String get notationReplaceSaved => 'Reemplazar las notas guardadas';
+
+  @override
+  String get notationCloudKept =>
+      'La copia de la nube no se toca: elige entre las dos en la página de la canción.';
+
+  @override
+  String get notationDiscardTitle => '¿Descartar los cambios en las notas?';
+
+  @override
+  String get notationDiscard => 'Descartar cambios';
+
+  @override
+  String get notationKeepEditing => 'Seguir editando';
 }
