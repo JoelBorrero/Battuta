@@ -11,6 +11,7 @@ library;
 import 'dart:convert';
 
 import 'package:battuta/core/database/app_database.dart';
+import 'package:battuta/core/utils/logger.dart';
 import 'package:battuta/features/repertoire/data/repositories/setlist_row_mapper.dart';
 import 'package:battuta/features/repertoire/domain/entities/setlist_item.dart';
 import 'package:battuta/features/sync/data/local_data_claim.dart';
@@ -19,6 +20,7 @@ import 'package:battuta/features/sync/data/sync_mappers.dart';
 import 'package:battuta/features/sync/data/versions_sync.dart';
 import 'package:battuta/features/sync/domain/services/sync_policy.dart';
 import 'package:drift/drift.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 class SetlistsSync {
   SetlistsSync(this.ctx);
@@ -325,10 +327,119 @@ class SetlistsSync {
 
   // ---- Pull ---------------------------------------------------------------
 
+  /// Gives the cloud back the links it lost and this device still knows, for
+  /// the clean setlists among [inCloud]. It only fills a link that is empty in
+  /// the cloud: it adds and removes no entry, and leaves `edited_at` alone, so
+  /// an edit not sent yet still wins.
+  Future<void> _repair(Set<String> inCloud, CloudLinks cloud) async {
+    final rows =
+        await (_db.select(_db.setlists)..where(
+              (t) =>
+                  t.accountId.equals(_me) &
+                  t.isDirty.equals(false) &
+                  t.deletedAt.isNull(),
+            ))
+            .get();
+    for (final row in rows) {
+      if (!inCloud.contains(row.id)) continue;
+      final lost = [
+        for (final i in setlistFromRow(row).items)
+          if (cloud.holdable(i.songId, row.organizationId) &&
+              !cloud.links.containsKey(i.id))
+            i,
+      ];
+      if (lost.isEmpty) continue;
+      await ctx.guardRow(
+        'setlist "${row.title}"',
+        () => _repairOne(row.id, lost),
+      );
+    }
+  }
+
+  Future<void> _repairOne(String id, List<SetlistItem> lost) async {
+    // Read again, after the downloads: an entry may have been removed or
+    // linked since the listing, or another one may have the song by now.
+    final setlist = await ctx.client
+        .from('setlists')
+        .select(
+          'title, updated_at, '
+          'setlist_items!setlist_items_setlist_fkey(id, version_id)',
+        )
+        .eq('id', id)
+        .maybeSingle();
+    if (setlist == null) return;
+    final links = {
+      for (final r
+          in (setlist['setlist_items'] as List).cast<Map<String, dynamic>>())
+        r['id'] as String: r['version_id'] as String?,
+    };
+    // The songs of the cloud's entries, and those this repair gives.
+    final taken = {...links.values};
+
+    var repaired = false;
+    for (final item in lost) {
+      if (!links.containsKey(item.id) ||
+          links[item.id] != null ||
+          !taken.add(item.songId)) {
+        continue;
+      }
+      // One refused entry (its song just left) does not stop the others.
+      await ctx.guardRow('setlist "${setlist['title']}"', () async {
+        ctx.ensureCurrent();
+        try {
+          // Matches no row for a member who is not an administrator.
+          final filled = await ctx.client
+              .from('setlist_items')
+              .update({'version_id': item.songId})
+              .eq('id', item.id)
+              .eq('setlist_id', id)
+              .isFilter('version_id', null)
+              .select('id');
+          if (filled.isNotEmpty) repaired = true;
+        } on PostgrestException catch (e) {
+          // The server refuses the link itself (row security or a constraint).
+          // The user changed nothing and can do nothing: the next sync looks
+          // again.
+          final code = e.code ?? '';
+          if (code != '42501' && !code.startsWith('23')) rethrow;
+          AppLogger.info('Setlist link not restored: ${e.message}');
+        }
+      });
+    }
+    if (!repaired) return;
+
+    // A new stamp, so that older apps download the setlist. Not stored here:
+    // this device downloads it once more. A setlist written since it was read
+    // may have been downloaded before the link: it is read and touched again,
+    // once.
+    if (!await _touch(id, setlist)) {
+      final again = await ctx.client
+          .from('setlists')
+          .select('title, updated_at')
+          .eq('id', id)
+          .maybeSingle();
+      if (again != null) await _touch(id, again);
+    }
+    ctx.pushed++;
+  }
+
+  /// Gives the setlist a new stamp, unless it was written since [read], so
+  /// that an older title never goes over a newer one.
+  Future<bool> _touch(String id, Map<String, dynamic> read) async {
+    ctx.ensureCurrent();
+    final touched = await ctx.client
+        .from('setlists')
+        .update({'title': read['title']})
+        .eq('id', id)
+        .eq('updated_at', read['updated_at'] as String)
+        .select('id');
+    return touched.isNotEmpty;
+  }
+
   /// Gives back to the downloaded [items] the song this device still has for an
   /// entry whose link the cloud emptied (an older app does), when the cloud can
   /// hold that link and no other entry already has the song. Writes nothing to
-  /// the cloud: the next edit here sends it.
+  /// the cloud: [_repair] or the next edit here sends it.
   List<SetlistItem> _keepForgotten(
     List<SetlistItem> items,
     Map<String, SetlistItem> previous,
@@ -521,5 +632,7 @@ class SetlistsSync {
               ))
               .go();
     }
+
+    await _repair(stamps.keys.toSet(), cloud);
   }
 }

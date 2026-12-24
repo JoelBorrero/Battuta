@@ -535,6 +535,76 @@ void main() {
         ]);
       });
     }
+
+    itest('the app repairs a link an older app emptied: an administrator\'s '
+        'device without an edit, a member\'s not at all', () async {
+      final boss = await passingUser('slinks');
+      final player = await passingUser('slinks');
+      if (boss == null || player == null) return;
+      final org = await passingOrg(boss, [player]);
+      final bossDevice = SongDevice.of(boss, canAdminister: (_) => true);
+      addTearDown(bossDevice.dispose);
+      final playerDevice = SongDevice.of(player);
+      addTearDown(playerDevice.dispose);
+      final song = newSong('Repaired ${_uuid.v4()}');
+      ok(await bossDevice.songs.saveSong(song));
+      await bossDevice.syncOk();
+      await toRepertoire(boss, song.id, org);
+      final id = _uuid.v4();
+      final setlist = Setlist(
+        id: _uuid.v4(),
+        title: 'Repair',
+        organizationId: org,
+        items: [SetlistItem(id: id, songId: song.id, orderIndex: 0)],
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      ok(await bossDevice.setlists.saveSetlist(setlist));
+      await bossDevice.syncOk();
+      await playerDevice.syncOk();
+
+      // What an older app does.
+      await boss.client
+          .from('setlist_items')
+          .update({'version_id': null})
+          .eq('id', id);
+      await boss.client
+          .from('setlists')
+          .update({'title': 'Repair'})
+          .eq('id', setlist.id);
+      Future<Map<String, dynamic>> stored() => boss.client
+          .from('setlists')
+          .select('title, updated_at, edited_at')
+          .eq('id', setlist.id)
+          .single();
+      Future<String> shown(SongDevice device) async =>
+          ok(await device.setlists.getSetlistById(setlist.id))
+              .items
+              .single
+              .songId;
+      final emptied = await stored();
+
+      await playerDevice.syncOk();
+      await playerDevice.syncOk();
+      expect(await links(boss, setlist.id), {id: null});
+      expect(await stored(), emptied);
+      expect(await shown(playerDevice), song.id);
+
+      await bossDevice.syncOk();
+      expect(await links(boss, setlist.id), {id: song.id});
+      final repaired = await stored();
+      expect(repaired['edited_at'], emptied['edited_at']);
+      expect(repaired['title'], 'Repair');
+      expect(repaired['updated_at'], isNot(emptied['updated_at']));
+
+      expect((await bossDevice.syncOk()).pulledCount, 1);
+      final last = await bossDevice.syncOk();
+      expect((last.pushedCount, last.pulledCount), (0, 0));
+      expect(await stored(), repaired);
+      await playerDevice.syncOk();
+      expect(await shown(playerDevice), song.id);
+      expect((await playerDevice.syncOk()).pulledCount, 0);
+    });
   });
 
   group('notes on the real server', () {

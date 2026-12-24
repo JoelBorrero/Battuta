@@ -79,6 +79,12 @@ class Cloud {
   /// version at the same time.
   final Set<(String, String)> doubled = {};
 
+  /// Repairs that gave an entry a song another entry of its setlist had.
+  final List<String> repairedTwice = [];
+
+  /// How many links repairs have asked to fill.
+  int repairs = 0;
+
   void note() {
     for (final a in items) {
       if (a['version_id'] == null) {
@@ -139,10 +145,26 @@ class Cloud {
                 ));
   }
 
+  /// The only update of an entry the app sends is a repair.
+  void _checkRepair(BackendRequest request) {
+    final versionId = (request.body! as Map)['version_id'];
+    final id = request.url.queryParameters['id']?.replaceFirst('eq.', '');
+    final row = item('$id');
+    if (versionId == null || row == null || row['version_id'] != null) return;
+    repairs++;
+    for (final other in items) {
+      if (other['setlist_id'] == row['setlist_id'] &&
+          other['version_id'] == versionId) {
+        repairedTwice.add('$id repeats ${other['id']}');
+      }
+    }
+  }
+
   /// The one allowed empty link: a personal entry whose song the writer no
   /// longer sees.
   void _check(BackendRequest request) {
     if (request.table != 'setlist_items') return;
+    if (request.method == 'PATCH') _checkRepair(request);
     if (request.method != 'POST' && request.method != 'PATCH') return;
     final body = request.body!;
     final columns = request.url.queryParameters['columns'];
@@ -891,19 +913,24 @@ void main() {
     for (final band in [false, true]) {
       final kind = band ? 'band' : 'personal';
       test('a $kind entry keeps showing the song, and its next edit restores '
-          'it', () async {
+          'it when the repair could not', () async {
         final (cloud, _, ipad) = await _band();
         await ipad.make([_s1], band: band);
         await ipad.sync();
         cloud.oldAppEmpties(_entry(1));
         cloud.backend.writes.clear();
+        cloud.backend.error = (r) =>
+            r.method == 'PATCH' && r.table == 'setlist_items'
+            ? const BackendError(500, 'XX000', 'boom')
+            : null;
 
-        await ipad.sync();
+        await ipad.trySync();
 
         expect(await ipad.songsOf(), [_s1]);
-        expect(cloud.backend.writes, isEmpty, reason: 'Part 1 only keeps it');
+        expect(cloud.backend.writes, isEmpty);
+        // The repair still fails: only the edit can send the link.
         await ipad.rename('Renamed');
-        await ipad.sync();
+        await ipad.trySync();
         expect(cloud.link(_entry(1)), _s1);
       });
     }
@@ -967,6 +994,412 @@ void main() {
       expect(await ipad.songsOf(), ['']);
       expect((await ipad.setlist()).items.single.titleSnapshot, 'Song $_s1');
     });
+  });
+
+  group('the cloud is repaired', () {
+    /// A synced $kind setlist of one entry per song on Ana's iPad, then
+    /// emptied by the old app.
+    Future<(Cloud, Device, Device)> emptied({
+      bool band = true,
+      List<String> songs = const [_s1],
+    }) async {
+      final (cloud, phone, ipad) = await _band(songs);
+      await ipad.make(songs, band: band);
+      await ipad.sync();
+      for (var i = 0; i < songs.length; i++) {
+        cloud.oldAppEmpties(_entry(i + 1));
+      }
+      cloud.backend.writes.clear();
+      cloud.backend.log.clear();
+      return (cloud, phone, ipad);
+    }
+
+    Map<String, dynamic> stored(Cloud cloud) =>
+        cloud.backend.rows('setlists').single;
+
+    /// The read right before a repair.
+    bool beforeRepair(BackendRequest r) =>
+        r.method == 'GET' &&
+        r.table == 'setlists' &&
+        r.url.queryParameters['select']!.startsWith('title,');
+
+    bool fills(BackendRequest r) =>
+        r.method == 'PATCH' && r.table == 'setlist_items';
+
+    bool touches(BackendRequest r) =>
+        r.method == 'PATCH' && r.table == 'setlists';
+
+    const repair = ['PATCH setlist_items', 'PATCH setlists'];
+
+    /// Nothing is written, and nothing is downloaded after the first sync.
+    Future<void> quiet(Cloud cloud, Device device) async {
+      cloud.backend.writes.clear();
+      await device.sync();
+      expect((await device.sync()).pulledCount, 0);
+      expect(cloud.backend.writes, isEmpty);
+    }
+
+    for (final band in [false, true]) {
+      final kind = band ? 'band' : 'personal';
+      test('the ${band ? 'administrator' : 'owner'}\'s device restores a '
+          '$kind link without an edit', () async {
+        final (cloud, _, ipad) = await emptied(band: band);
+        final editedAt = stored(cloud)['edited_at'];
+        final stamp = stored(cloud)['updated_at'];
+
+        await ipad.sync();
+
+        expect(cloud.link(_entry(1)), _s1);
+        expect(cloud.backend.writes, repair);
+        expect(stored(cloud)['edited_at'], editedAt);
+        expect(stored(cloud)['title'], 'Gig');
+        expect(stored(cloud)['updated_at'], isNot(stamp));
+        cloud.backend.writes.clear();
+        expect((await ipad.sync()).pulledCount, 1, reason: 'the new stamp');
+        expect((await ipad.sync()).pulledCount, 0);
+        expect(cloud.backend.writes, isEmpty);
+      });
+    }
+
+    test('a member who is no administrator changes nothing and sees no '
+        'error', () async {
+      final (cloud, phone, ipad) = await _band();
+      await phone.make([_s1], band: true);
+      await phone.sync();
+      cloud.backend.plainMembers.add(_ben);
+      await ipad.switchTo(_ben);
+      await ipad.sync();
+      cloud.oldAppEmpties(_entry(1));
+      cloud.backend.writes.clear();
+      cloud.backend.log.clear();
+      final stamp = stored(cloud)['updated_at'];
+
+      await ipad.sync();
+      await ipad.sync();
+
+      expect(
+        cloud.backend.log.any((l) => l.startsWith('PATCH setlist_i')),
+        isTrue,
+      );
+      expect(cloud.backend.writes, isEmpty);
+      expect(
+        cloud.backend.log.where((l) => l.startsWith('PATCH setlists')),
+        isEmpty,
+        reason: 'nothing was filled, so nothing is touched',
+      );
+      expect(cloud.link(_entry(1)), isNull);
+      expect(stored(cloud)['updated_at'], stamp);
+      expect(await ipad.songsOf(), [_s1]);
+    });
+
+    test('a sync with nothing to repair asks and writes nothing', () async {
+      final (cloud, _, ipad) = await _band();
+      await ipad.make([_s1, _sample], band: true);
+      await ipad.sync();
+      cloud.backend.writes.clear();
+      cloud.backend.log.clear();
+
+      await ipad.sync();
+
+      expect(cloud.backend.writes, isEmpty);
+      expect(
+        cloud.backend.log.where((l) => l.contains('select=title')),
+        isEmpty,
+      );
+    });
+
+    test('a song already added again is not given to the old entry', () async {
+      final (cloud, _, ipad) = await _band();
+      await ipad.make([_s1], band: true);
+      await ipad.sync();
+      // Another device's send that has not stamped the setlist yet.
+      cloud.items.add({
+        ...cloud.item(_entry(1))!,
+        'id': _entry(2),
+        'position': 1,
+      });
+      cloud.item(_entry(1))!['version_id'] = null;
+      cloud.backend.writes.clear();
+
+      await ipad.sync();
+
+      expect(cloud.links, {_entry(1): null, _entry(2): _s1});
+      expect(cloud.backend.writes, isEmpty);
+    });
+
+    test('two empty entries do not both get the same song', () async {
+      final (cloud, _, ipad) = await _band();
+      await ipad.make([_s1, _s1], band: true);
+      await ipad.sync();
+      cloud.item(_entry(1))!['version_id'] = null;
+      cloud.item(_entry(2))!['version_id'] = null;
+
+      await ipad.sync();
+      await ipad.sync();
+
+      expect(cloud.links.values.where((v) => v == _s1), hasLength(1));
+      expect(cloud.repairedTwice, isEmpty);
+    });
+
+    test('an entry removed elsewhere does not keep its song from '
+        'another', () async {
+      final (cloud, _, ipad) = await _band();
+      await ipad.make([_s1, _s1], band: true);
+      await ipad.sync();
+      cloud.items.removeWhere((i) => i['id'] == _entry(1));
+      cloud.item(_entry(2))!['version_id'] = null;
+
+      await ipad.sync();
+
+      expect(cloud.links, {_entry(2): _s1});
+    });
+
+    for (final band in [false, true]) {
+      final kind = band ? 'band' : 'personal';
+      test('a song that leaves between the listing and the repair of a $kind '
+          'entry is no error, and the others are restored', () async {
+        final (cloud, _, ipad) = await emptied(band: band, songs: [_s1, _s2]);
+        cloud.during = (request) async {
+          if (!fills(request) || cloud.backend.version(_s1) == null) return;
+          if (band) {
+            cloud.backend.unpublish(_s1);
+          } else {
+            cloud.backend
+                .rows('song_versions')
+                .removeWhere((v) => v['id'] == _s1);
+          }
+        };
+
+        await ipad.sync();
+
+        expect(cloud.links, {_entry(1): null, _entry(2): _s2});
+        expect(cloud.backend.writes, repair);
+        cloud.during = null;
+        await quiet(cloud, ipad);
+      });
+    }
+
+    test('a repair the row security refuses is no error', () async {
+      final (cloud, _, ipad) = await emptied();
+      cloud.backend.error = (r) =>
+          fills(r) ? const BackendError(403, '42501', 'refused') : null;
+
+      await ipad.sync();
+
+      expect(
+        cloud.backend.log.where((l) => l.startsWith('PATCH setlist_i')),
+        hasLength(1),
+      );
+      expect(cloud.backend.writes, isEmpty);
+      expect(cloud.link(_entry(1)), isNull);
+    });
+
+    test('any other failure of a repair is an error, and the others are '
+        'restored', () async {
+      final (cloud, _, ipad) = await emptied(songs: [_s1, _s2]);
+      cloud.backend.error = (r) =>
+          fills(r) && r.url.queryParameters['id'] == 'eq.${_entry(1)}'
+          ? const BackendError(500, 'XX000', 'boom')
+          : null;
+
+      final result = await ipad.trySync();
+
+      expect(result.errorMessage, startsWith('1 item(s)'));
+      expect(cloud.links, {_entry(1): null, _entry(2): _s2});
+    });
+
+    test('an entry removed elsewhere meanwhile does not come back', () async {
+      final (cloud, _, ipad) = await emptied();
+      cloud.during = (request) async {
+        if (fills(request)) cloud.items.clear();
+      };
+
+      await ipad.sync();
+
+      expect(cloud.items, isEmpty);
+      expect(cloud.backend.writes, isEmpty);
+    });
+
+    test('a setlist removed between the listing and the repair is left '
+        'alone', () async {
+      final (cloud, _, ipad) = await emptied();
+      cloud.during = (request) async {
+        if (!beforeRepair(request)) return;
+        cloud.backend.rows('setlists').clear();
+        cloud.items.clear();
+      };
+
+      await ipad.sync();
+
+      expect(cloud.backend.rows('setlists'), isEmpty);
+      expect(cloud.backend.writes, isEmpty);
+    });
+
+    test('an unsent rename on another device beats the repair', () async {
+      final (cloud, phone, ipad) = await emptied();
+      await ipad.sync();
+      await phone.sync();
+      cloud.oldAppEmpties(_entry(1));
+      await phone.rename('From the phone');
+
+      await ipad.sync();
+      expect(cloud.link(_entry(1)), _s1);
+      await phone.sync();
+
+      expect(stored(cloud)['title'], 'From the phone');
+      expect(cloud.link(_entry(1)), _s1);
+      expect((await phone.setlist()).title, 'From the phone');
+    });
+
+    test('an unsent removal on another device beats the repair', () async {
+      final (cloud, phone, ipad) = await emptied(songs: [_s1, _s2]);
+      await ipad.sync();
+      await phone.sync();
+      cloud.oldAppEmpties(_entry(1));
+      await phone.setItems((items) => [items[1]]);
+
+      await ipad.sync();
+      await phone.sync();
+      await ipad.sync();
+
+      expect(cloud.links, {_entry(2): _s2});
+      expect(await ipad.songsOf(), [_s2]);
+    });
+
+    test('a setlist with an edit that could not be sent is not '
+        'repaired', () async {
+      final (cloud, _, ipad) = await emptied();
+      await ipad.rename('Unsent');
+      cloud.backend.error = (r) =>
+          r.method == 'POST' && r.table == 'setlist_items'
+          ? const BackendError(500, 'XX000', 'boom')
+          : null;
+
+      await ipad.trySync();
+
+      expect(
+        cloud.backend.log.where((l) => l.startsWith('PATCH setlist_i')),
+        isEmpty,
+      );
+      expect(cloud.link(_entry(1)), isNull);
+    });
+
+    test('two devices repairing at once fill the link once', () async {
+      final (cloud, phone, ipad) = await emptied();
+      cloud.backend.touch(stored(cloud), const {});
+      // The phone gets the setlist while the link is still there.
+      cloud.item(_entry(1))!['version_id'] = _s1;
+      await phone.sync();
+      cloud.oldAppEmpties(_entry(1));
+      cloud.backend.writes.clear();
+      var other = false;
+      cloud.during = (request) async {
+        if (other || !fills(request)) return;
+        other = true;
+        await phone.sync();
+      };
+
+      await ipad.sync();
+
+      expect(other, isTrue);
+      expect(cloud.link(_entry(1)), _s1);
+      expect(cloud.backend.writes, repair);
+      cloud.during = null;
+      await quiet(cloud, ipad);
+      await quiet(cloud, phone);
+    });
+
+    for (final (name, lost) in [('the link', fills), ('the stamp', touches)]) {
+      test(
+        'a lost answer after writing $name leaves nothing to redo',
+        () async {
+          final (cloud, _, ipad) = await emptied();
+          cloud.backend.loseAnswer = lost;
+
+          expect((await ipad.trySync()).isSuccess, isFalse);
+
+          expect(cloud.link(_entry(1)), _s1);
+          cloud.backend.loseAnswer = null;
+          await quiet(cloud, ipad);
+          expect(await ipad.songsOf(), [_s1]);
+        },
+      );
+    }
+
+    for (final (name, moment) in [
+      ('before the link', fills),
+      ('before the stamp', touches),
+    ]) {
+      test('a setlist the old app writes $name gets a later stamp, with its '
+          'title', () async {
+        final (cloud, _, ipad) = await emptied();
+        final editedAt = stored(cloud)['edited_at'];
+        Object? theirs;
+        cloud.during = (request) async {
+          if (theirs != null || !moment(request)) return;
+          cloud.backend.touch(stored(cloud), {'title': 'Old app'});
+          theirs = stored(cloud)['updated_at'];
+        };
+
+        await ipad.sync();
+
+        expect(cloud.link(_entry(1)), _s1);
+        expect(stored(cloud)['title'], 'Old app');
+        expect(stored(cloud)['updated_at'], isNot(theirs));
+        expect(stored(cloud)['edited_at'], editedAt);
+        cloud.during = null;
+        await quiet(cloud, ipad);
+        expect((await ipad.setlist()).title, 'Old app');
+      });
+    }
+
+    test('a stamp that misses twice is left, without an error', () async {
+      final (cloud, _, ipad) = await emptied();
+      var writes = 0;
+      cloud.during = (request) async {
+        // Bounded, so that a repair that kept trying would end too.
+        if (!touches(request) || writes == 5) return;
+        cloud.backend.touch(stored(cloud), {'title': 'Old app ${++writes}'});
+      };
+
+      await ipad.sync();
+
+      expect(
+        cloud.backend.log.where((l) => l.startsWith('PATCH setlists')),
+        hasLength(2),
+      );
+      expect(cloud.backend.writes, ['PATCH setlist_items']);
+      expect(stored(cloud)['title'], 'Old app 2');
+      cloud.during = null;
+      await quiet(cloud, ipad);
+    });
+
+    test('a link the old app empties again is restored again', () async {
+      final (cloud, _, ipad) = await emptied();
+      await ipad.sync();
+      cloud.oldAppEmpties(_entry(1));
+
+      await ipad.sync();
+
+      expect(cloud.link(_entry(1)), _s1);
+      await quiet(cloud, ipad);
+    });
+
+    for (final (name, moment, written) in [
+      ('before the link is written', beforeRepair, <String>[]),
+      ('before the stamp is written', fills, ['PATCH setlist_items']),
+    ]) {
+      test('signing out $name stops the repair', () async {
+        final (cloud, _, ipad) = await emptied();
+        cloud.during = (request) async {
+          if (moment(request)) await ipad.signOut();
+        };
+
+        expect((await ipad.trySync()).isSuccess, isFalse);
+
+        expect(cloud.backend.writes, written);
+      });
+    }
   });
 
   // Accepted: the only way to stop it would be to send an empty link.
@@ -1051,9 +1484,11 @@ void main() {
   });
 
   test('random use on two devices never loses a link', () async {
+    var repairs = 0;
     for (var seed = 0; seed < _seeds; seed++) {
-      await _runSeed(seed);
+      repairs += await _runSeed(seed);
     }
+    expect(repairs, isPositive, reason: 'no run reached a repair');
   }, timeout: const Timeout(Duration(minutes: 5)));
 }
 
@@ -1327,8 +1762,64 @@ Future<void> _settle(World w) async {
   }
 }
 
+/// Once every link the devices know is back, one more round of syncs finds
+/// nothing to do: no write, and after one download at most, no download.
+Future<void> _quiet(World w, String seed) async {
+  w.cloud.backend.writes.clear();
+  for (final device in w.devices) {
+    await device.sync();
+    expect(
+      (await device.sync()).pulledCount,
+      0,
+      reason: '$seed: ${device.name} keeps downloading',
+    );
+  }
+  expect(w.cloud.backend.writes, isEmpty, reason: '$seed: still writing');
+}
+
+/// Every entry whose link the cloud can hold has it, when a device that may
+/// write it still knows it, unless another entry has the song.
+Future<void> _checkRepaired(World w, String seed) async {
+  final backend = w.cloud.backend;
+  for (final device in w.devices) {
+    for (final id in _lists) {
+      final row = await (device.db.select(
+        device.db.setlists,
+      )..where((t) => t.id.equals(id))).getSingleOrNull();
+      if (row == null) continue;
+      for (final i in setlistFromRow(row).items) {
+        final stored = w.cloud.item(i.id);
+        if (i.songId.isEmpty ||
+            stored == null ||
+            stored['version_id'] != null) {
+          continue;
+        }
+        // Ana owns the personal setlist, and runs the band.
+        final holdable = id == _bandList
+            ? backend
+                  .rows('organization_repertoire')
+                  .any((r) => r['version_id'] == i.songId)
+            : w.cloud._sees(_ana, i.songId);
+        final taken = w.cloud.items.any(
+          (o) => o['setlist_id'] == id && o['version_id'] == i.songId,
+        );
+        expect(
+          !holdable || taken,
+          isTrue,
+          reason: '$seed: ${device.name} never restored ${i.id}',
+        );
+      }
+    }
+  }
+}
+
 Future<void> _check(World w, String seed) async {
   expect(w.cloud.emptied, isEmpty, reason: '$seed: a link was emptied');
+  expect(
+    w.cloud.repairedTwice,
+    isEmpty,
+    reason: '$seed: a repair put a song twice',
+  );
   for (final item in w.cloud.items) {
     final id = item['id'] as String;
     expect(
@@ -1411,7 +1902,8 @@ Future<void> _check(World w, String seed) async {
   }
 }
 
-Future<void> _runSeed(int seed) async {
+/// Returns how many links the run's repairs filled.
+Future<int> _runSeed(int seed) async {
   _clock = 0;
   final cloud = Cloud();
   final phone = await Device.start(cloud, 'phone');
@@ -1450,6 +1942,8 @@ Future<void> _runSeed(int seed) async {
       await _act(w);
     }
     await _settle(w);
+    await _quiet(w, name);
+    await _checkRepaired(w, name);
     await _check(w, name);
   } catch (e) {
     // ignore: avoid_print
@@ -1459,4 +1953,5 @@ Future<void> _runSeed(int seed) async {
     await phone.db.close();
     await ipad.db.close();
   }
+  return cloud.repairs;
 }

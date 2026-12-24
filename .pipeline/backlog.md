@@ -326,7 +326,6 @@ The `scores` table, repository and cloud sync exist, but only forks write to it.
 - The integration tests leave test accounts, songs and organizations in the local database: delete what they create.
 
 ## From 037: setlist entries that lose their song
-Part 1 is done: a sync no longer empties links, and a device gets back the songs the cloud still knows. Part 2 (repairing the cloud) is planned.
 - A setlist can end up with the same song on two entries when a link one device kept goes up after another device added the song again. Nothing is lost.
   Leaving that link out avoids it, but then the entry just added is the one without a song.
 - **Owner questions** (defaults applied): somebody else's song in a personal setlist loses its link when its owner makes it private and that entry
@@ -335,3 +334,8 @@ Part 1 is done: a sync no longer empties links, and a device gets back the songs
 - A song renamed to exactly "Untitled" and then deleted gets its earlier title back in setlists.
 - After renaming and deleting a song, the device that did it shows the older title until it downloads the setlist again.
 - If sending a setlist fails halfway, its songs can show in the wrong order until the next sync.
+- Two devices repairing at the same moment can put one song on two entries, when each knows a different empty entry. Needs a server rule.
+- After a repair whose connection drops, or that misses twice, an app from before 037 can keep an empty entry until the setlist changes again.
+- A member's device asks again on every sync while an entry has no link in the cloud, until an administrator's device repairs it.
+- A sync by hand says "1 pushed" after a repair, though the user changed nothing.
+- No test notices if a repair also hid sign-in errors or a refused stamp (`setlist_links_test.dart:1197`); the code is right.
