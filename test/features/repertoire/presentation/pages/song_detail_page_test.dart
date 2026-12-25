@@ -936,6 +936,23 @@ void _changedWhileOpen() {
       expect(find.textContaining('Original: F'), findsOneWidget);
     });
 
+    testWidgets('the old chart back after the saved one, before the save '
+        'answered, is what shows', (tester) async {
+      await openUp2(tester);
+      final original = await h.stored();
+      final held = h.songs.savedGate = Completer<void>();
+      await transposeAndSave(tester);
+      expect((await h.stored()).key, 'A');
+
+      await h.sync(original);
+      await tester.pumpAndSettle();
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect((await h.stored()).key, 'G');
+      expect(find.textContaining('Original: G'), findsOneWidget);
+    });
+
     testWidgets('after a refused save, the same chart from another device is '
         'not taken for the user\'s own', (tester) async {
       await openDetail(tester);

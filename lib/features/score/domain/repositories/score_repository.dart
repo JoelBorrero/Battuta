@@ -98,6 +98,15 @@ class SongNotes {
       Object.hash(stored, cloud, mayBeMissing, mismatch, cloudWaits);
 }
 
+/// Stored notes that can't be decoded: their revision, so that they can be
+/// replaced, and the cloud copy as [SongNotes.cloudWaits] and [SongNotes.cloud]
+/// tell it.
+typedef UnreadableNotes = ({
+  NotesRevision revision,
+  bool cloudWaits,
+  CloudNotes? cloud,
+});
+
 /// Abstract contract for score CRUD and song-linked storage.
 abstract class ScoreRepository {
   /// Retrieves a Score by its [id].
@@ -109,6 +118,10 @@ abstract class ScoreRepository {
   /// The notes of the song [songId] on this device, and the other copy if the
   /// user has to choose.
   Future<Either<Failure, SongNotes>> getNotes(String songId);
+
+  /// The notes of [songId] when they are stored here and can't be decoded,
+  /// which is why [getNotes] fails; `null` otherwise.
+  Future<Either<Failure, UnreadableNotes?>> unreadableNotes(String songId);
 
   /// [getNotes], again after every change.
   Stream<SongNotes> watchNotes(String songId);

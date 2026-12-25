@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:battuta/core/database/app_database.dart';
 import 'package:battuta/core/errors/backend_error_code.dart';
 import 'package:battuta/core/errors/failures.dart';
+import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
 import 'package:battuta/features/repertoire/domain/entities/song.dart';
@@ -533,6 +536,83 @@ void notesTests(AppDatabase Function() database) {
       );
       await save(a, tempo: 111);
       await seen;
+    });
+
+    Future<UnreadableNotes?> unreadable(String id) async =>
+        (await notes.unreadableNotes(id)).getOrElse((f) => fail(f.message));
+
+    Future<void> breakRow() => db
+        .update(db.scores)
+        .write(const ScoresCompanion(sectionsJson: Value('broken')));
+
+    Future<void> cloudWaits(Object sections) => db
+        .into(db.cacheRecords)
+        .insert(
+          CacheRecordsCompanion.insert(
+            accountId: 'u1',
+            recordKind: CacheKind.scoreConflict,
+            recordId: _songId,
+            json: jsonEncode({
+              'id': 'cloud-row',
+              'version_id': _songId,
+              'title': 'Song',
+              'time_signature': {'numerator': 4, 'denominator': 4},
+              'key_signature': 'C',
+              'tempo': 100,
+              'sections': sections,
+              'metadata': <String, Object?>{},
+              'edited_at': '2026-06-01T10:00:00Z',
+              'updated_at': '2026-06-01T10:00:00.000001Z',
+            }),
+          ),
+        );
+
+    test('notes that can be read, or none, are not unreadable', () async {
+      final a = await addSong();
+      expect(await unreadable(a.id), isNull);
+      await save(a);
+      expect(await unreadable(a.id), isNull);
+    });
+
+    test('a row that cannot be decoded can be replaced by its revision, '
+        'and only by it', () async {
+      final a = await addSong();
+      await save(a);
+      await breakRow();
+      final row = (await rows()).single;
+
+      expect((await notes.getNotes(a.id)).isLeft(), isTrue);
+      final broken = (await unreadable(a.id))!;
+      expect(broken.revision, (
+        editedAtMs: row.editedAtMs,
+        sectionsJson: 'broken',
+      ));
+      expect(broken.cloudWaits, isFalse);
+      expect(broken.cloud, isNull);
+
+      expect(code(await save(a)), BackendErrorCode.notesChanged);
+      expect((await rows()).single, row);
+
+      final saved = await save(a, expected: broken.revision, tempo: 111);
+      expect(saved.getOrElse((f) => fail(f.message)).score.tempo, 111);
+      expect((await rows()).single.id, row.id);
+    });
+
+    test('unreadable notes say whether a cloud copy waits, and give it only '
+        'when it can be read', () async {
+      final a = await addSong();
+      await save(a);
+      await breakRow();
+      await cloudWaits(<Object>[]);
+      var broken = (await unreadable(a.id))!;
+      expect(broken.cloudWaits, isTrue);
+      expect(broken.cloud?.revision.id, 'cloud-row');
+
+      await db.delete(db.cacheRecords).go();
+      await cloudWaits(['broken']);
+      broken = (await unreadable(a.id))!;
+      expect(broken.cloudWaits, isTrue);
+      expect(broken.cloud, isNull);
     });
 
     test('a renamed song is reached through its old id', () async {

@@ -4088,4 +4088,19 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get notationKeepEditing => 'Seguir editando';
+
+  @override
+  String get notationWriteNew => 'Escribir notas nuevas';
+
+  @override
+  String get notationUnreadHere =>
+      'Aquí no se pueden leer las notas guardadas; quizá otro dispositivo sí pueda.';
+
+  @override
+  String get notationReplaceGone =>
+      'Si las reemplazas, se perderán en todos los dispositivos al sincronizar.';
+
+  @override
+  String get notationSavedAfterDiscard =>
+      'Los cambios en las notas se guardaron: ya era tarde para descartarlos.';
 }

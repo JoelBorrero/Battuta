@@ -89,10 +89,20 @@ class DriftScoreRepository implements ScoreRepository {
   Future<ScoreEntry?> _rowOfCurrentSong(String songId) =>
       db.transaction(() async => _rowOfSong(await db.currentSongId(songId)));
 
-  StoredNotes _rowToNotes(ScoreEntry row) => StoredNotes(
-    score: _rowToScore(row),
-    revision: (editedAtMs: row.editedAtMs, sectionsJson: row.sectionsJson),
-  );
+  /// Read without decoding: a row that can't be has a revision too.
+  NotesRevision _revisionOf(ScoreEntry row) =>
+      (editedAtMs: row.editedAtMs, sectionsJson: row.sectionsJson);
+
+  StoredNotes _rowToNotes(ScoreEntry row) =>
+      StoredNotes(score: _rowToScore(row), revision: _revisionOf(row));
+
+  /// The record of a cloud copy of the notes of [song] that waits for the
+  /// account signed in.
+  Future<Map<String, dynamic>?> _conflictOf(SongEntry? song, String id) async {
+    final account = _session?.userId;
+    if (account == null || song == null || _isForeign(song)) return null;
+    return _record(account, CacheKind.scoreConflict, id);
+  }
 
   Future<SongNotes> _readNotes(String songId) => db.transaction(() async {
     final id = await db.currentSongId(songId);
@@ -116,7 +126,7 @@ class DriftScoreRepository implements ScoreRepository {
             await _record(account, CacheKind.scoresChecked, id) == null,
       );
     }
-    final conflict = await _record(account, CacheKind.scoreConflict, id);
+    final conflict = await _conflictOf(song, id);
     return SongNotes(
       stored: stored,
       mismatch: mismatch,
@@ -259,6 +269,37 @@ class DriftScoreRepository implements ScoreRepository {
   }
 
   @override
+  Future<Either<Failure, UnreadableNotes?>> unreadableNotes(
+    String songId,
+  ) async {
+    try {
+      return await db.transaction(() async {
+        final id = await db.currentSongId(songId);
+        final row = await _rowOfSong(id);
+        if (row == null) return const Right(null);
+        try {
+          _rowToScore(row);
+          return const Right(null);
+        } catch (_) {
+          final conflict = await _conflictOf(await _songRow(id), id);
+          return Right((
+            revision: _revisionOf(row),
+            cloudWaits: conflict != null,
+            cloud: conflict == null ? null : _readableCloudNotes(conflict),
+          ));
+        }
+      });
+    } catch (e, st) {
+      return Left(
+        CacheFailure(
+          message: 'Failed to read the notes of song "$songId": $e',
+          stackTrace: st,
+        ),
+      );
+    }
+  }
+
+  @override
   Stream<SongNotes> watchNotes(String songId) => watchForAccount(
     _session,
     // Read again on every change: the song may be renamed or change owner.
@@ -391,7 +432,7 @@ class DriftScoreRepository implements ScoreRepository {
         if (_isForeign(song)) return Left(_notOwner(id));
 
         final row = await _rowOfSong(id);
-        final revision = row == null ? null : _rowToNotes(row).revision;
+        final revision = row == null ? null : _revisionOf(row);
         if (revision != expected) {
           return Left(BackendErrorCode.notesChanged.failure());
         }

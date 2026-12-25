@@ -1433,5 +1433,9 @@
   "notationCloudKept": "La copia de la nube no se toca: elige entre las dos en la página de la canción.",
   "notationDiscardTitle": "¿Descartar los cambios en las notas?",
   "notationDiscard": "Descartar cambios",
-  "notationKeepEditing": "Seguir editando"
+  "notationKeepEditing": "Seguir editando",
+  "notationWriteNew": "Escribir notas nuevas",
+  "notationUnreadHere": "Aquí no se pueden leer las notas guardadas; quizá otro dispositivo sí pueda.",
+  "notationReplaceGone": "Si las reemplazas, se perderán en todos los dispositivos al sincronizar.",
+  "notationSavedAfterDiscard": "Los cambios en las notas se guardaron: ya era tarde para descartarlos."
 }

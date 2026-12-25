@@ -7025,6 +7025,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Keep editing'**
   String get notationKeepEditing;
+
+  /// Editor: the stored notes can't be read, start again
+  ///
+  /// In en, this message translates to:
+  /// **'Write new notes'**
+  String get notationWriteNew;
+
+  /// Question: the stored notes can't be read
+  ///
+  /// In en, this message translates to:
+  /// **'The saved notes can\'\'t be read here; another device may still be able to.'**
+  String get notationUnreadHere;
+
+  /// Question: no cloud copy waits
+  ///
+  /// In en, this message translates to:
+  /// **'If you replace them, they will be gone on every device after syncing.'**
+  String get notationReplaceGone;
+
+  /// Editor: the save landed after Discard
+  ///
+  /// In en, this message translates to:
+  /// **'Your changes to the notes were saved: it was too late to discard them.'**
+  String get notationSavedAfterDiscard;
 }
 
 class _AppLocalizationsDelegate

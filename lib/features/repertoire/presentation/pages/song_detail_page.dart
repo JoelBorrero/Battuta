@@ -74,6 +74,9 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   /// The song Transpose & save wrote, shown until the stored one arrives.
   Song? _saved;
 
+  /// How many times the stored song has arrived.
+  int _arrivals = 0;
+
   /// The account signed in, or the last one that was.
   String? _account;
 
@@ -105,6 +108,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
   /// A preview over a chart the user has not seen is dropped, so that nobody
   /// saves a key they didn't see.
   void _onSong(AsyncValue<Song?> next) {
+    if (!next.isLoading) _arrivals++;
     // Whatever arrives is newer than what was saved, or is what was saved.
     if (_saved != null && !next.isLoading) setState(() => _saved = null);
     final song = next.value;
@@ -126,12 +130,16 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
 
   /// Drops the preview of a save that wrote [saved] over the chart of
   /// [before]. The save often answers before the stored song has arrived:
-  /// until then [saved] is shown, not the old key.
-  void _finishSave(Song saved, {required Song before}) {
+  /// until then [saved] is shown, not the old key. Not so when a song arrived
+  /// since the write started, at [arrivals]: it may be the old chart again,
+  /// stored after the saved one.
+  void _finishSave(Song saved, {required Song before, required int arrivals}) {
     final last = _lastShown;
     setState(() {
       _transpositionSemitones = 0;
-      if (last != null && _sameChart(last, before)) {
+      if (arrivals == _arrivals &&
+          last != null &&
+          _sameChart(last, before)) {
         _saved = saved;
         _lastShown = saved;
       }
@@ -250,6 +258,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
             }
             // Both writes check what was read: anything newer asks again.
             _saving = next;
+            final arrivals = _arrivals;
             final written = await scores.saveSongWithNotes(
               song.id,
               notes: transposeNotes(
@@ -269,7 +278,7 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
             if (failure != null) _saving = null;
             if (failure == null) {
               ref.invalidate(repertoireProvider);
-              _finishSave(next, before: stored);
+              _finishSave(next, before: stored, arrivals: arrivals);
               return;
             }
             if (!const [
@@ -285,11 +294,12 @@ class _SongDetailPageState extends ConsumerState<SongDetailPage> {
         }
 
         _saving = next;
+        final arrivals = _arrivals;
         final failure = await notifier.updateSong(next, opened: base);
         if (!mounted) return;
         if (failure != null) _saving = null;
         if (failure == null) {
-          _finishSave(next, before: stored ?? song);
+          _finishSave(next, before: stored ?? song, arrivals: arrivals);
           return;
         }
         if (failure.errorCode != BackendErrorCode.songChanged) {

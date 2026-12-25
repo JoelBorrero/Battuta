@@ -4618,5 +4618,13 @@
   "notationDiscard": "Discard changes",
   "@notationDiscard": {"description": "Leaving: drop the edits"},
   "notationKeepEditing": "Keep editing",
-  "@notationKeepEditing": {"description": "Leaving: stay"}
+  "@notationKeepEditing": {"description": "Leaving: stay"},
+  "notationWriteNew": "Write new notes",
+  "@notationWriteNew": {"description": "Editor: the stored notes can't be read, start again"},
+  "notationUnreadHere": "The saved notes can''t be read here; another device may still be able to.",
+  "@notationUnreadHere": {"description": "Question: the stored notes can't be read"},
+  "notationReplaceGone": "If you replace them, they will be gone on every device after syncing.",
+  "@notationReplaceGone": {"description": "Question: no cloud copy waits"},
+  "notationSavedAfterDiscard": "Your changes to the notes were saved: it was too late to discard them.",
+  "@notationSavedAfterDiscard": {"description": "Editor: the save landed after Discard"}
 }

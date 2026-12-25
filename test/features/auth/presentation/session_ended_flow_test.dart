@@ -566,6 +566,34 @@ void main() {
     expect(find.text(signInBody), findsOneWidget);
   });
 
+  for (final hosting in [false, true]) {
+    testWidgets(
+      'the system Back from a song opened by a link '
+      '${hosting ? 'keeps waiting during a Live session' : 'shows the message'}',
+      (tester) async {
+        await start(tester);
+        if (hosting) {
+          host();
+          await go(tester, AppRoutes.live);
+        }
+        await go(tester, AppRoutes.songDetail('mine'));
+        await endSession(tester);
+        expectWaiting();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SongDetailPage), findsNothing);
+        if (hosting) {
+          expectWaiting();
+          expect(find.byType(RepertoirePage), findsOneWidget);
+        } else {
+          expectShown();
+        }
+      },
+    );
+  }
+
   testWidgets('popping back to the start shows the message', (tester) async {
     await start(tester);
     await push(tester, AppRoutes.songDetail('device'));

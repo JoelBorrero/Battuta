@@ -349,8 +349,9 @@ GoRouter appRouter(Ref ref) {
 
   // Coming back to the starting location by a pop runs no redirect, so a
   // waiting "session ended" message is looked at again after each move.
-  // The notation editor can also refuse the way to the welcome page while it
-  // has unsaved notes: once it is left, any redirect still due is run.
+  // The notation editor can also refuse to be taken elsewhere while it has
+  // unsaved notes (the welcome page, an invite): once it is left, any redirect
+  // still due is run.
   var onNotation = false;
   void showWaitingNotice() {
     final wasOnNotation = onNotation;
@@ -370,13 +371,17 @@ GoRouter appRouter(Ref ref) {
         entry: entry,
         notice: ref.read(accountNoticeProvider),
         location: router.routerDelegate.currentConfiguration.uri.path,
+        pendingInviteToken: ref.read(pendingInviteTokenProvider),
         interruptible: interruptible(),
       );
-      if (target != AppRoutes.welcome ||
-          !leftNotation && entry != AppEntry.offline) {
+      if (target == null ||
+          !leftNotation &&
+              (target != AppRoutes.welcome || entry != AppEntry.offline)) {
         return;
       }
-      refresh.value++;
+      // Gone to, not read again: after a system Back the address the router
+      // holds is still the one of the page just left.
+      router.go(target);
     });
   }
 

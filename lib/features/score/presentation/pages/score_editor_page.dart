@@ -53,11 +53,23 @@ class NotationLeaveGuard {
 /// The song and its notes as read together, or why they weren't.
 sealed class _Read {}
 
-class _Found extends _Read {
-  _Found(this.song, this.notes);
+sealed class _SongRead extends _Read {
+  _SongRead(this.song);
 
   final Song song;
+}
+
+class _Found extends _SongRead {
+  _Found(super.song, this.notes);
+
   final SongNotes notes;
+}
+
+/// The stored notes can't be decoded.
+class _Unreadable extends _SongRead {
+  _Unreadable(super.song, this.notes);
+
+  final UnreadableNotes notes;
 }
 
 class _Gone extends _Read {}
@@ -96,11 +108,18 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
   bool _failed = false;
   bool _saving = false;
 
+  /// What "Write new notes" would open, on the "couldn't be read" page.
+  _Unreadable? _unreadable;
+
+  /// The notes on screen are new ones, over stored ones that can't be read.
+  bool _overUnreadable = false;
+
   /// Something changed while the screen couldn't follow it.
   bool _stale = false;
 
   /// The user chose to drop the edits: nothing is written any more.
   bool _left = false;
+  bool _goingBack = false;
   Future<bool>? _leaving;
 
   /// The answer to the leave question, while it is on screen.
@@ -172,8 +191,10 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
       final code = read.getLeft().toNullable()?.errorCode;
       return code == BackendErrorCode.versionNotFound ? _Gone() : _Failed();
     }
-    return (await scores.getNotes(song.id))
-        .fold((_) => _Failed(), (notes) => _Found(song, notes));
+    final notes = (await scores.getNotes(song.id)).toNullable();
+    if (notes != null) return _Found(song, notes);
+    final unreadable = (await scores.unreadableNotes(song.id)).toNullable();
+    return unreadable == null ? _Failed() : _Unreadable(song, unreadable);
   }
 
   /// Follows the stored song and notes, unless there are edits on screen.
@@ -196,9 +217,14 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
         _show(read);
       case _Gone():
         setState(() => _gone = true);
+      case _Unreadable() when _overUnreadable:
+        _showNew(read);
       // With something on screen it stays: a Save says what is wrong.
-      case _Failed():
-        setState(() => _failed = _controller == null);
+      case _Unreadable() || _Failed():
+        setState(() {
+          _failed = _controller == null;
+          _unreadable = read is _Unreadable ? read : null;
+        });
     }
   }
 
@@ -212,15 +238,36 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
       _song = song;
       _revision = stored?.revision;
       _basis = chordBasisOf(song);
-      _account = ref.read(currentAccountIdProvider);
       _mismatch = stored != null && fitted == null;
       _mayBeMissing = read.notes.mayBeMissing;
-      _gone = false;
-      _failed = false;
-      _clean = score;
-      // The same notes keep their cursor and their playback.
-      if (score != _controller?.state.score) _edit(score);
+      _overUnreadable = false;
+      _open(score);
     });
+  }
+
+  /// Puts the notes of the chords on screen, to be saved over the ones that
+  /// can't be read.
+  void _showNew(_Unreadable read) {
+    setState(() {
+      _song = read.song;
+      _revision = read.notes.revision;
+      _basis = chordBasisOf(read.song);
+      _mismatch = false;
+      _mayBeMissing = false;
+      _overUnreadable = true;
+      _open(read.song.toScore());
+    });
+  }
+
+  /// [score] as the notes with nothing left to save.
+  void _open(Score score) {
+    _account = ref.read(currentAccountIdProvider);
+    _gone = false;
+    _failed = false;
+    _unreadable = null;
+    _clean = score;
+    // The same notes keep their cursor and their playback.
+    if (score != _controller?.state.score) _edit(score);
   }
 
   void _edit(Score score) {
@@ -302,7 +349,7 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
       // Behind the leave question nothing is asked or written.
       if (await _discarding ?? false) return;
       if (!mounted || _left) return;
-      if (read is! _Found) {
+      if (read is! _SongRead) {
         return _say(
           read is _Gone ? _l10n.notationSaveGone : _l10n.notationSaveUnread,
         );
@@ -312,12 +359,23 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
       if (!song.isEditableBy(ref.read(currentAccountIdProvider))) {
         return _say(_l10n.backendErrorNotOwner);
       }
-      final stored = read.notes.stored;
+      final (stored, cloud, cloudWaits) = switch (read) {
+        _Found(:final notes) => (notes.stored, notes.cloud, notes.cloudWaits),
+        _Unreadable(:final notes) => (null, notes.cloud, notes.cloudWaits),
+      };
+      // What the write expects to replace.
+      final expected = switch (read) {
+        _Found() => stored?.revision,
+        _Unreadable(:final notes) => notes.revision,
+      };
       final currentBasis = chordBasisOf(song);
       final chordsChanged = !sameChordBasis(currentBasis, _basis);
       final storedAside =
           stored != null && fittedScore(song, stored.score) == null;
-      final question = stored?.revision != _revision
+      final question = read is _Unreadable
+          ? NotesSaveQuestion.replacesUnreadable
+          // Notes made readable under new ones have not been seen either.
+          : expected != _revision || _overUnreadable && stored != null
           ? NotesSaveQuestion.notesChanged
           : chordsChanged
           ? NotesSaveQuestion.chordsChanged
@@ -332,29 +390,46 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
           chordsChanged: chordsChanged,
           hasStored: stored != null,
           storedAside: storedAside,
-          hasCloudCopy: read.notes.cloud != null,
+          hasCloudCopy: cloud != null,
+          cloudWaits: cloudWaits,
           onShown: (route) => _question = route,
         );
         _question = null;
         // What is written next is waited for again.
         _outcome = Completer<bool?>();
         if (!mounted || _left || choice == SaveChoice.cancel) return;
-        if (choice == SaveChoice.openNotes) return _show(read);
+        // Only offered over notes that can be read.
+        if (choice == SaveChoice.openNotes) return _show(read as _Found);
         if (_otherAccount) return _say(_l10n.notationSaveOtherAccount);
       }
 
       final mine = _controller!.state.score;
+      // Taken now: the page may be gone when the write ends.
+      final messenger = ScaffoldMessenger.of(context);
+      final l10n = _l10n;
       final result = await scores.saveNotes(
         song.id,
         mine,
-        expected: stored?.revision,
+        expected: expected,
         currentBasis: currentBasis,
         writtenFor: _basis,
       );
+      if (_left) {
+        // Written although the user chose to discard: too late to take back.
+        if (result.isRight()) {
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(content: Text(l10n.notationSavedAfterDiscard)),
+            );
+        }
+        return;
+      }
       if (!mounted) return;
       final failure = result.getLeft().toNullable();
       if (failure == null) {
         _revision = result.toNullable()!.revision;
+        _overUnreadable = false;
         _clean = mine;
         _settle(true);
         // Nothing left to discard: the leave question is out of date.
@@ -596,11 +671,30 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
               FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
                 onPressed: () {
-                  setState(() => _failed = false);
+                  setState(() {
+                    _failed = false;
+                    _unreadable = null;
+                  });
                   _refresh();
                 },
                 child: Text(l10n.retry),
               ),
+              // Only for a song whose notes can be saved.
+              if (_unreadable case final unreadable?
+                  when unreadable.song.isEditableBy(account)) ...[
+                const SizedBox(height: BattutaSpace.sm),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                    foregroundColor: BattutaBrand.of(context).ink,
+                  ),
+                  onPressed: () => _showNew(unreadable),
+                  child: Text(
+                    l10n.notationWriteNew,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -616,12 +710,18 @@ class _ScoreEditorPageState extends ConsumerState<ScoreEditorPage> {
     return PopScope(
       canPop: _left || !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final leave = await _confirmLeave();
-        if (!leave || !context.mounted) return;
-        // Something else may have taken the page away meanwhile.
-        if (ModalRoute.of(context)?.isCurrent ?? false) {
-          Navigator.of(context).pop();
+        // A second Back joins the first instead of popping again.
+        if (didPop || _goingBack) return;
+        _goingBack = true;
+        try {
+          final leave = await _confirmLeave();
+          if (!leave || !context.mounted) return;
+          // Something else may have taken the page away meanwhile.
+          if (ModalRoute.of(context)?.isCurrent ?? false) {
+            Navigator.of(context).pop();
+          }
+        } finally {
+          _goingBack = false;
         }
       },
       child: Scaffold(

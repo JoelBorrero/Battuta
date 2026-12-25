@@ -104,11 +104,15 @@ enum NotesSaveQuestion {
 
   /// The stored notes don't fit the chords: saving replaces them.
   replacesAsideNotes,
+
+  /// The stored notes can't be read here: saving replaces them.
+  replacesUnreadable,
 }
 
 /// The one question of a notation save. Its text also covers what else
 /// applies: [chordsChanged], stored notes ([hasStored]) that don't fit the
 /// chords ([storedAside]), and another copy in the cloud ([hasCloudCopy]).
+/// [cloudWaits] is for a copy that waits, even one that can't be read.
 Future<SaveChoice> askSaveNotes(
   BuildContext context,
   NotesSaveQuestion question, {
@@ -116,6 +120,7 @@ Future<SaveChoice> askSaveNotes(
   required bool hasStored,
   required bool storedAside,
   required bool hasCloudCopy,
+  bool cloudWaits = false,
   ValueChanged<ModalRoute<Object?>>? onShown,
 }) {
   final l10n = _l10n(context);
@@ -139,6 +144,17 @@ Future<SaveChoice> askSaveNotes(
     NotesSaveQuestion.replacesAsideNotes => (
       l10n.notationReplaceTitle,
       [l10n.notationReplaceBody],
+      l10n.notationReplaceSaved,
+      null,
+    ),
+    NotesSaveQuestion.replacesUnreadable => (
+      l10n.notationReplaceTitle,
+      [
+        l10n.notationUnreadHere,
+        // With a copy waiting, not every device loses the notes.
+        if (!cloudWaits) l10n.notationReplaceGone,
+        if (chordsChanged) l10n.notationChordsBody,
+      ],
       l10n.notationReplaceSaved,
       null,
     ),

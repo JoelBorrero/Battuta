@@ -326,15 +326,9 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
 - From part 1b: a song whose creation in the cloud was interrupted can stay on one device for good if another device edits and then
   deletes it (`versions_sync.dart:110`); new notes on it are not sent until the song is edited.
 - From part 1a: a song deleted at the very moment the first sync renames it can stay listed until the next reload.
-- From part 1a: a stored notes row that can't be decoded blocks every later save of those notes.
 - From part 1a: sharing and "Move to another song" answer "not found" on a page still holding an id the first sync renamed.
-- From part 3: pressing Back twice during a slow save pops twice and go_router throws "Future already completed"; the notes are saved.
-- From part 3: a save that takes over 5 seconds and lands after "Discard" keeps the notes and says nothing.
-- From part 3: an invite that becomes usable while there are unsaved notes opens its page only at the next tab or link.
 - From part 3: on a 667x375 phone held sideways the staff shows no notes until scrolled.
 - From part 3: at 320 pt with large text the last lines of two notes questions need a scroll inside the dialog.
-- Older, from 034: after "Continue offline", if the session ends on a song opened from the scanner or the inbox, Back returns to the same song and
-  the message never shows; the tabs still work.
 
 ## From 039: noticing quickly that there is no internet
 - From part 1: rules no test protects: `onConnected` called by the real sync service, a limited write really aborted, the 8 s connect limit and
@@ -342,3 +336,14 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   `ref.mounted` after waiting for another account's run.
 - From part 1: a sign-in renewal the server answers after more than 15 s never succeeds; the app stays offline, the session stays safe.
 - Older: `device_preferences_test.dart` waits a fixed 300 ms for reads that need at least 250 ms, so it can fail on a busy computer.
+
+## From 038: song pages that show the current song
+- **Owner, defaults to confirm:** a transpose preview returns to 0, with a message, when another device changes the chords; an offline copy is made even
+  when its notes can't be copied, and says so; a hosted one-song performance ends when another person signs in on that device, also for a band song.
+- A cloud copy of the notes that can't be read shows no banner, and this device's notes stay unsent until the app is updated.
+- Unsent notes that aren't valid JSON make the sync fail while the cloud has a newer copy (`local_data_claim.dart:228`, older): treat them as
+  different notes.
+- A notes row repaired with the same edit time while the "can't be read" question is open is replaced without a second question
+  (`drift_score_repository.dart:435`). Very unlikely.
+- The message for a save that lands after "Discard" can cover less than it says, when more was typed during the save.
+- Older: the notation editor overflows by 95 px at 320x568 with 160% text.

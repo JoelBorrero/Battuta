@@ -13,8 +13,10 @@ import 'package:battuta/features/auth/domain/entities/auth_user.dart';
 import 'package:battuta/features/auth/presentation/providers/account_notice_provider.dart';
 import 'package:battuta/features/auth/presentation/providers/app_entry_provider.dart';
 import 'package:battuta/features/organizations/data/organizations_local_cache.dart';
+import 'package:battuta/features/organizations/presentation/pages/join_page.dart';
 import 'package:battuta/features/organizations/presentation/providers/active_organization_providers.dart';
 import 'package:battuta/features/organizations/presentation/providers/organization_data_providers.dart';
+import 'package:battuta/features/organizations/presentation/providers/pending_invite_provider.dart';
 import 'package:battuta/features/repertoire/data/repositories/drift_song_repository.dart';
 import 'package:battuta/features/repertoire/data/repositories/in_memory_song_repository.dart';
 import 'package:battuta/features/repertoire/domain/entities/chord_cell.dart';
@@ -108,6 +110,8 @@ void main() {
   group('ScoreEditorPage: saving', _saveTests);
   group('ScoreEditorPage: two devices', _twoDeviceTests);
   group('ScoreEditorPage: the ways out', _leaveTests);
+  group('ScoreEditorPage: unreadable notes', _unreadableTests);
+  group('ScoreEditorPage: leaving a slow save', _slowSaveTests);
 
   group('ScoreEditorPage', () {
     testWidgets(
@@ -360,7 +364,12 @@ class _Scores extends DriftScoreRepository {
     required Map<String, Object?> writtenFor,
   }) {
     saves++;
-    if (refusal case final failure?) return Future.value(Left(failure));
+    if (refusal case final failure?) {
+      final held = writeGate;
+      return held == null
+          ? Future.value(Left(failure))
+          : held.future.then((_) => Left(failure));
+    }
     Future<Either<Failure, StoredNotes>> write() => super.saveNotes(
       songId,
       score,
@@ -518,8 +527,13 @@ class _Editor {
     expect(saved.isRight(), isTrue);
   }
 
+  /// A stored row this app can't decode.
+  Future<void> breakNotes() => h.db
+      .update(h.db.scores)
+      .write(const ScoresCompanion(sectionsJson: Value('broken')));
+
   /// Another copy of the notes, in the cloud.
-  Future<void> cloudCopy() async {
+  Future<void> cloudCopy({bool readable = true}) async {
     final score = (await song()).toScore();
     await h.db
         .into(h.db.cacheRecords)
@@ -535,7 +549,9 @@ class _Editor {
               'time_signature': score.timeSignature.toJson(),
               'key_signature': 'C',
               'tempo': 90,
-              'sections': [for (final s in score.sections) s.toJson()],
+              'sections': readable
+                  ? [for (final s in score.sections) s.toJson()]
+                  : ['broken'],
               'metadata': {chordBasisKey: chordBasisOf(await song())},
               'edited_at': '2026-06-01T10:00:00Z',
               'updated_at': '2026-06-01T10:00:00.000001Z',
@@ -618,6 +634,13 @@ const _discardTitle = 'Discard your changes to the notes?';
 const _discard = 'Discard changes';
 const _keep = 'Keep editing';
 const _saved = 'Notes saved';
+const _writeNew = 'Write new notes';
+const _unreadHere = "The saved notes can't be read here";
+const _gone = 'they will be gone on every device after syncing';
+const _cloudStays = 'The cloud copy stays';
+const _earlierChords = 'Your notes are for the earlier chords';
+const _tooLate =
+    'Your changes to the notes were saved: it was too late to discard them.';
 
 Future<_Editor> _start(WidgetTester tester, {String? stored}) async {
   final e = _Editor(tester);
@@ -1091,27 +1114,33 @@ void _saveTests() {
       expect(find.textContaining("couldn't be read"), findsOneWidget);
       expect(find.byType(StaffCanvas), findsNothing);
       expect(e.saveButton, findsNothing);
+      // The row itself is fine: nothing to write over.
+      expect(find.text(_writeNew), findsNothing);
 
       e.scores.unreadable = false;
       await e.answer('Retry');
       expect(e.shownPitch, 'E5');
     });
 
-    testWidgets('notes that stop being readable block the save, and say why', (
-      tester,
-    ) async {
+    testWidgets('notes that stop being readable are replaced only after the '
+        'question', (tester) async {
       final e = await _start(tester, stored: 'E5');
       await e.edit('F5');
-      await e.h.db
-          .update(e.h.db.scores)
-          .write(const ScoresCompanion(sectionsJson: Value('broken')));
+      await e.breakNotes();
       await tester.pumpAndSettle();
       await e.save();
 
-      expect(find.textContaining('nothing was saved'), findsOneWidget);
+      expect(find.text(_replaceTitle), findsOneWidget);
+      expect(find.textContaining(_unreadHere), findsOneWidget);
+      expect(e.scores.saves, 0);
+      await e.answer('Cancel');
       expect((await e.scoreRows()).single.sectionsJson, 'broken');
       expect(e.shownPitch, 'F5');
       expect(e.canSave, isTrue);
+
+      await e.save();
+      await e.answer(_replaceSaved);
+      expect(await e.storedPitch(), 'F5');
     });
   });
 
@@ -1682,6 +1711,396 @@ void _leaveTests() {
       await tester.pumpAndSettle();
       expect(find.textContaining(text), findsNWidgets(2));
       expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+/// An editor over notes that can't be decoded, after "Write new notes".
+Future<_Editor> _writeNewNotes(
+  WidgetTester tester, {
+  bool cloud = false,
+  bool cloudReadable = true,
+}) async {
+  final e = _Editor(tester);
+  await e.addSong();
+  await e.write('E5');
+  if (cloud) await e.cloudCopy(readable: cloudReadable);
+  await e.breakNotes();
+  await e.pump();
+  await e.open();
+  await e.answer(_writeNew);
+  return e;
+}
+
+void _unreadableTests() {
+  testWidgets('new notes replace them only after the question', (tester) async {
+    final e = _Editor(tester);
+    await e.addSong();
+    await e.write('E5');
+    await e.breakNotes();
+    await e.pump();
+    await e.open();
+    final row = (await e.scoreRows()).single;
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    await e.answer(_writeNew);
+    final fromChords = e.shownPitch;
+    expect(e.canSave, isFalse);
+    await e.edit('F5');
+    expect(e.shownPitch, isNot(fromChords));
+    await e.save();
+
+    expect(find.text(_replaceTitle), findsOneWidget);
+    expect(find.textContaining(_unreadHere), findsOneWidget);
+    expect(find.textContaining(_gone), findsOneWidget);
+    expect(find.textContaining(_cloudStays), findsNothing);
+    expect(find.textContaining(_earlierChords), findsNothing);
+    expect(e.scores.saves, 0);
+    await e.answer('Cancel');
+    expect((await e.scoreRows()).single, row);
+    expect(e.shownPitch, 'F5');
+
+    await e.save();
+    await e.answer(_replaceSaved);
+    expect((await e.scoreRows()).single.id, row.id);
+    expect(await e.storedPitch(), 'F5');
+    expect(find.text(_saved), findsOneWidget);
+    // The stored notes are readable again: the next Save asks nothing.
+    await e.edit('G5');
+    await e.save();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(await e.storedPitch(), 'G5');
+  });
+
+  testWidgets('notes made readable meanwhile are not replaced unasked', (
+    tester,
+  ) async {
+    final e = await _writeNewNotes(tester);
+    await e.edit('F5');
+    await e.save();
+    // A sync brings a readable row while the question is open.
+    await e.h.db
+        .update(e.h.db.scores)
+        .write(const ScoresCompanion(sectionsJson: Value('[]')));
+    await e.answer(_replaceSaved);
+
+    expect(find.text(_changedTitle), findsOneWidget);
+    expect((await e.scoreRows()).single.sectionsJson, '[]');
+  });
+
+  testWidgets('another unreadable row while the question is open asks again', (
+    tester,
+  ) async {
+    final e = await _writeNewNotes(tester);
+    await e.edit('F5');
+    await e.save();
+    await e.h.db
+        .update(e.h.db.scores)
+        .write(const ScoresCompanion(sectionsJson: Value('broken again')));
+    await e.answer(_replaceSaved);
+
+    expect(find.text(_replaceTitle), findsOneWidget);
+    expect((await e.scoreRows()).single.sectionsJson, 'broken again');
+    await e.answer(_replaceSaved);
+    expect(await e.storedPitch(), 'F5');
+  });
+
+  testWidgets('a row repaired without a new revision still asks', (
+    tester,
+  ) async {
+    final e = _Editor(tester);
+    await e.addSong();
+    await e.write('E5');
+    final time = (await e.scoreRows()).single.timeSignatureJson;
+    Future<void> timeSignature(String json) => e.h.db
+        .update(e.h.db.scores)
+        .write(ScoresCompanion(timeSignatureJson: Value(json)));
+    await timeSignature('broken');
+    await e.pump();
+    await e.open();
+    await e.answer(_writeNew);
+    await e.edit('F5');
+
+    await timeSignature(time);
+    await tester.pumpAndSettle();
+    await e.save();
+
+    expect(find.text(_changedTitle), findsOneWidget);
+    expect(await e.storedPitch(), 'E5');
+  });
+
+  for (final (name, readable) in [
+    ('a cloud copy waiting', true),
+    ('a cloud copy that cannot be read either', false),
+  ]) {
+    testWidgets('with $name, the question does not say every device', (
+      tester,
+    ) async {
+      final e = await _writeNewNotes(
+        tester,
+        cloud: true,
+        cloudReadable: readable,
+      );
+      final record = await e.h.db.select(e.h.db.cacheRecords).getSingle();
+      await e.edit('F5');
+      await e.save();
+
+      expect(find.textContaining(_unreadHere), findsOneWidget);
+      expect(find.textContaining('every device'), findsNothing);
+      expect(
+        find.textContaining(_cloudStays),
+        readable ? findsOneWidget : findsNothing,
+      );
+      await e.answer(_replaceSaved);
+
+      expect(await e.storedPitch(), 'F5');
+      expect(await e.h.db.select(e.h.db.cacheRecords).getSingle(), record);
+    });
+  }
+
+  testWidgets('chords that change before the first edit are followed', (
+    tester,
+  ) async {
+    final e = await _writeNewNotes(tester);
+    await e.changeChords();
+    await tester.pumpAndSettle();
+
+    expect(e.shownPitch, 'F4');
+    await e.edit('F5');
+    await e.save();
+    expect(find.textContaining(_earlierChords), findsNothing);
+    await e.answer(_replaceSaved);
+    expect((await e.notes()).mismatch, isFalse);
+  });
+
+  testWidgets('chords that change after the first edit are in the question', (
+    tester,
+  ) async {
+    final e = await _writeNewNotes(tester);
+    await e.edit('F5');
+    await e.changeChords();
+    await tester.pumpAndSettle();
+    await e.save();
+
+    expect(find.textContaining(_earlierChords), findsOneWidget);
+    await e.answer(_replaceSaved);
+    expect((await e.notes()).mismatch, isTrue);
+  });
+
+  testWidgets('a row that breaks under unedited notes leaves them on screen', (
+    tester,
+  ) async {
+    final e = await _start(tester, stored: 'E5');
+    await e.breakNotes();
+    await tester.pumpAndSettle();
+
+    expect(e.shownPitch, 'E5');
+    expect(find.text(_writeNew), findsNothing);
+  });
+
+  testWidgets('a song you can only view offers no new notes', (tester) async {
+    final e = _Editor(tester);
+    await e.addSong();
+    await e.write('E5');
+    await e.breakNotes();
+    // As pulled: somebody else's unsent notes are never read.
+    await e.h.db
+        .update(e.h.db.scores)
+        .write(const ScoresCompanion(isDirty: Value(false)));
+    await e.pump();
+    await e.open();
+    expect(find.text(_writeNew), findsOneWidget);
+
+    await e.h.db
+        .update(e.h.db.songs)
+        .write(const SongsCompanion(ownerId: Value('u-other')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    expect(find.text(_writeNew), findsNothing);
+  });
+
+  for (final (locale, write, save) in [
+    ('en', _writeNew, 'Save'),
+    ('es', 'Escribir notas nuevas', 'Guardar'),
+  ]) {
+    testWidgets('the page and its question fit 320 pt at 160% ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final database = AppDatabase(
+        DatabaseConnection(
+          NativeDatabase.memory(),
+          closeStreamsSynchronously: true,
+        ),
+      );
+      addTearDown(database.close);
+      final sampleNotesSong = Song(
+        id: 'score-song-1',
+        title: 'Holy, Holy, Holy',
+        artist: 'Reginald Heber',
+        key: 'C',
+        tempo: 96,
+        sections: const [_verse],
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+      await DriftScoreRepository(database)
+          .saveScore(sampleNotesSong.toScore(), songId: 'score-song-1');
+      await database
+          .update(database.scores)
+          .write(const ScoresCompanion(sectionsJson: Value('broken')));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            songRepositoryProvider.overrideWithValue(
+              InMemorySongRepository(initialSongs: [sampleNotesSong]),
+            ),
+            appDatabaseProvider.overrideWithValue(database),
+          ],
+          child: MaterialApp(
+            locale: Locale(locale),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const ScoreEditorPage(songId: 'score-song-1'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(TextButton, write);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      tester
+          .widget<RhythmToolbar>(find.byType(RhythmToolbar))
+          .controller
+          .assignDuration(RhythmicValue.eighth);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(save));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+void _slowSaveTests() {
+  Future<void> systemBack(WidgetTester tester) async {
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  /// A save whose write is held, and the gate that lets it end.
+  Future<(_Editor, Completer<void>)> held(WidgetTester tester) async {
+    final e = await _start(tester);
+    await e.edit('F5');
+    final gate = e.scores.writeGate = Completer<void>();
+    await tester.tap(e.saveButton);
+    await tester.pump();
+    return (e, gate);
+  }
+
+  /// Leaves a held save by discarding, once leaving stops waiting for it.
+  Future<void> discard(_Editor e) async {
+    await e.tester.pageBack();
+    await e.tester.pump(const Duration(seconds: 6));
+    await e.tester.pumpAndSettle();
+    await e.answer(_discard);
+    expect(find.byType(ScoreEditorPage), findsNothing);
+  }
+
+  testWidgets('Back twice leaves once', (tester) async {
+    final (e, gate) = await held(tester);
+
+    await systemBack(tester);
+    await systemBack(tester);
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ScoreEditorPage), findsNothing);
+    expect(find.text('Hymn'), findsOneWidget);
+    expect(
+      e.router.routerDelegate.currentConfiguration.uri.path,
+      AppRoutes.repertoire,
+    );
+    expect(await e.storedPitch(), 'F5');
+  });
+
+  testWidgets('a save that lands after Discard says so', (tester) async {
+    final (e, gate) = await held(tester);
+    await discard(e);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text(_tooLate), findsOneWidget);
+    expect(await e.storedPitch(), 'F5');
+  });
+
+  testWidgets('a save refused after Discard says nothing', (tester) async {
+    final e = await _start(tester);
+    await e.edit('F5');
+    e.scores.refusal = const CacheFailure(message: 'disk full');
+    final gate = e.scores.writeGate = Completer<void>();
+    await tester.tap(e.saveButton);
+    await tester.pump();
+    await discard(e);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+    expect(await e.scoreRows(), isEmpty);
+  });
+
+  testWidgets('a save that lands after the page was taken away says nothing', (
+    tester,
+  ) async {
+    final (e, gate) = await held(tester);
+    final route = ModalRoute.of(tester.element(find.byType(StaffCanvas)))!;
+    route.navigator!.removeRoute(route);
+    await tester.pumpAndSettle();
+
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+    expect(await e.storedPitch(), 'F5');
+  });
+
+  for (final saves in [false, true]) {
+    testWidgets('an invite opens once the editor is left by '
+        '${saves ? 'Save and Back' : 'Back and Discard'}', (tester) async {
+      final e = await _start(tester);
+      await e.edit('F5');
+
+      e.container.read(pendingInviteTokenProvider.notifier).set('tok-1');
+      await tester.pumpAndSettle();
+      expect(find.byType(ScoreEditorPage), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(e.shownPitch, 'F5');
+
+      if (saves) await e.save();
+      expect(find.byType(ScoreEditorPage), findsOneWidget);
+      await e.back();
+      if (!saves) await e.answer(_discard);
+
+      expect(find.byType(JoinPage), findsOneWidget);
+      expect(
+        e.router.routerDelegate.currentConfiguration.uri.path,
+        AppRoutes.join('tok-1'),
+      );
     });
   }
 }
