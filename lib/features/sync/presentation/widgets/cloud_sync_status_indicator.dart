@@ -146,8 +146,10 @@ class CloudSyncStatusIndicator extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              l10n?.syncingChangesTooltip ?? 'Syncing changes with Supabase…',
+            Expanded(
+              child: Text(
+                l10n?.syncingChangesTooltip ?? 'Syncing changes with Supabase…',
+              ),
             ),
           ],
         ),

@@ -207,18 +207,21 @@ class SupabaseOrganizationsRemoteDataSource extends SupabaseGateway
         .select('logo_path')
         .eq('id', organizationId)
         .maybeSingle();
-    final data = await c
+    // A list, not `maybeSingle`: that reads an empty answer as no row.
+    final List<dynamic> updated = await c
         .from('organizations')
         .update({'logo_path': path})
         .eq('id', organizationId)
-        .select()
-        .maybeSingle();
-    if (data == null) {
+        .select();
+    if (updated.isEmpty) {
       throw BackendErrorCode.notAdmin.failure(
         message: 'Only an admin can change the logo.',
       );
     }
-    return (Organization.fromJson(data), before?['logo_path'] as String?);
+    return (
+      Organization.fromJson(updated.single as Map<String, dynamic>),
+      before?['logo_path'] as String?,
+    );
   }
 
   @override
@@ -235,8 +238,12 @@ class SupabaseOrganizationsRemoteDataSource extends SupabaseGateway
     final (Organization, String?) swapped;
     try {
       swapped = await _swapLogoPath(c, organizationId, path);
-    } catch (_) {
-      await removePhotoQuietly(c, PhotoBucket.organizationLogos, path);
+    } catch (e) {
+      // Only when the organization cannot be pointing at it; else it stays,
+      // unused at worst.
+      if (writeWasRefused(e)) {
+        await removePhotoQuietly(c, PhotoBucket.organizationLogos, path);
+      }
       rethrow;
     }
     await removePhotoQuietly(c, PhotoBucket.organizationLogos, swapped.$2);

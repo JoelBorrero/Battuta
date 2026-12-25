@@ -47,12 +47,6 @@ Product / ops:
   runs): possible flake.
 
 ## From 005: auth gate and roster
-- **Offline detection is slow:** postgrest retries every failed read 3 times (1 s + 2 s + 4 s), and
-  supabase 2.16.5's `client.from()` ignores `PostgrestClientOptions.retryEnabled`/`retryCount` (only
-  `client.rest.from()` honours them). An offline sync or refresh needs ~7 s per request to report `offline`, and
-  macOS App Nap can stretch that a lot. Fix: route queries through `client.rest.from()` with a short retry
-  policy, or upgrade supabase once `from()` honours the options. `cloud_sync_offline_test` has a 3-minute
-  timeout because of this.
 - `saveMember` is several writes, not a transaction: partial saves are explained to the user and retries re-read
   the roster, but a retry tapped before realtime delivers the earlier writes may be refused (nothing corrupts).
 - Formatting-only churn remains in `song_editor_page.dart`, `supabase_auth_repository.dart`,
@@ -336,6 +330,16 @@ Effort: S small, M medium, L needs data / backend. Shared fixes first, they recu
   `ref.mounted` after waiting for another account's run.
 - From part 1: a sign-in renewal the server answers after more than 15 s never succeeds; the app stays offline, the session stays safe.
 - Older: `device_preferences_test.dart` waits a fixed 300 ms for reads that need at least 250 ms, so it can fail on a busy computer.
+- **Owner question, needs a server change:** a database write has no time limit. If the connection dies while one is being sent, "Syncing" can stay for
+  about 40 s, and on Android 15 minutes or more. Giving up earlier could lose an edit without a server function. Default: as today.
+- Creating an organization, band, assignment, invite link or fork again after a lost answer can make a second one.
+- From part 2: after a lost answer the photo sheet says "You're offline" although the photo may have been saved. Trying again is harmless.
+- From part 2: a new photo stays as an unused file when reading the old path fails before the update (`profile_remote_data_source.dart:99`,
+  `organizations_remote_data_source.dart:205`), and after rare certain refusals (57014, 55P03, 40001, 40P01, 25006, a gateway's 401 or 429).
+- From part 2: no test covers the groups 22, 28, P0, PGRST1 and PGRST2 of `writeWasRefused`.
+- Other writes with `maybeSingle` read an empty answer as "no row" and lose the real error code (postgrest 2.9.1): look for them.
+- Older: real server errors are shown raw and in English, also in Spanish; a 5xx at the photo upload shows its raw text, HTML included.
+- Older: the sync sheet overflows by 58 px at 568x320 with 160% text in Spanish when signed out or not configured, and shows two drag handles.
 
 ## From 038: song pages that show the current song
 - **Owner, defaults to confirm:** a transpose preview returns to 0, with a message, when another device changes the chords; an offline copy is made even

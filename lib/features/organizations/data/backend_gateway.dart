@@ -111,6 +111,24 @@ extension OfflineResult<T> on Either<Failure, T> {
   );
 }
 
+/// Whether [error], from a write, says that the server did not do it: no row
+/// was updated (which the caller raises as a [PermissionFailure]), or the
+/// database or PostgREST rejected the request. After anything else, as a lost
+/// answer or a 5xx, the write may have been done.
+bool writeWasRefused(Object error) => switch (error) {
+  PermissionFailure() => true,
+  supa.PostgrestException(:final code?) => _refusalCode.hasMatch(code),
+  _ => false,
+};
+
+/// Only the codes that surely mean a rejection: SQLSTATE classes 22 (bad
+/// data), 23 (constraint), 28 (authorization), 42 (access or syntax) and P0
+/// (raised by our functions), and PostgREST's request, schema and token errors.
+/// Left out on purpose, as the outcome can be unknown: its connection and
+/// internal errors (PGRST0*, PGRSTX*), and a dropped or closing connection
+/// (08*, 40003, 57P0*). Without a code of either kind it is the HTTP status.
+final _refusalCode = RegExp(r'^((22|23|28|42|P0)[0-9A-Z]{3}$|PGRST[123])');
+
 /// Waits for the sign-in token to be renewed, when it expired, before anything
 /// is sent with it.
 ///

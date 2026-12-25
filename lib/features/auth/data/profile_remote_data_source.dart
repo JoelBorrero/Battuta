@@ -120,8 +120,12 @@ class SupabaseProfileRemoteDataSource extends SupabaseGateway
     final String? previous;
     try {
       previous = await _swapAvatarPath(c, uid, path);
-    } catch (_) {
-      await removePhotoQuietly(c, PhotoBucket.avatars, path);
+    } catch (e) {
+      // Only when my profile cannot be pointing at it; else it stays, unused
+      // at worst.
+      if (writeWasRefused(e)) {
+        await removePhotoQuietly(c, PhotoBucket.avatars, path);
+      }
       rethrow;
     }
     await removePhotoQuietly(c, PhotoBucket.avatars, previous);

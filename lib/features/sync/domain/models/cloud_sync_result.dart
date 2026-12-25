@@ -35,6 +35,9 @@ class CloudSyncResult extends Equatable {
   }
 
   /// App is in Airplane Mode or offline without network connectivity.
+  ///
+  /// A lost connection has no [reason], so what shows it uses its own
+  /// translated text.
   factory CloudSyncResult.offline({
     String? reason,
     ConnectionLoss? connection,
@@ -46,7 +49,7 @@ class CloudSyncResult extends Equatable {
       isOffline: true,
       pushedCount: 0,
       pulledCount: 0,
-      errorMessage: reason ?? 'Device is offline. Local changes remain cached.',
+      errorMessage: reason,
       timestamp: timestamp ?? DateTime.now(),
     );
   }
